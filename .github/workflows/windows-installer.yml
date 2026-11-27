@@ -35,7 +35,8 @@ jobs:
         shell: pwsh
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm rebuild electron
+          node node_modules/electron/install.js
+          if (-not (Test-Path node_modules/electron/dist/electron.exe)) { Write-Output "::error title=Electron::Binario do Electron nao foi baixado"; exit 1 }
           node crm/tools/patch-whatsapp-send-result.js
           node crm/tools/patch-whatsapp-inject-polling.js
           npm --prefix crm/app-next ci --no-audit --no-fund
