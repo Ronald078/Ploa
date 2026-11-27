@@ -18,7 +18,7 @@ body.mobile-access-page{margin:0;background:#050505;color:#ecf4fd;font:16px/1.6 
 .ploa-mobile-diagnostic .actions{display:flex;flex-wrap:wrap;gap:12px}
 .ploa-mobile-diagnostic button{font:600 .95rem/1.4 'Segoe UI',Arial,sans-serif;padding:12px 18px;min-height:46px;border:1px solid transparent;border-radius:10px;background:var(--blue);color:#07121e;cursor:pointer}
 .ploa-mobile-diagnostic .secondary{background:#0b1c2c;color:var(--ink);border-color:#4e708c}
-.ploa-mobile-diagnostic button:disabled{opacity:.55;cursor:wait}
+.ploa-mobile-diagnostic button:disabled{opacity:.55;cursor:not-allowed}
 .ploa-mobile-diagnostic button:focus-visible,.ploa-mobile-diagnostic a:focus-visible,.ploa-mobile-diagnostic summary:focus-visible{outline:3px solid var(--blue);outline-offset:4px}
 .ploa-mobile-diagnostic #feedback{font-size:.9rem;min-height:1.6em}
 .ploa-mobile-diagnostic .diagnostic{padding:36px 0}

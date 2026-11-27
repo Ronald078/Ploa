@@ -5,7 +5,7 @@ const path = require('node:path');
 function createNextAppStatic({ PUBLIC_ROOT, applySecurityHeaders }) {
   const root = path.join(PUBLIC_ROOT, 'app-next');
   const pages = new Set(['/', '/index.html', '/app-next', '/app-next/', '/app-next/dashboard', '/app-next/dashboard/', '/app-next/funnel', '/app-next/funnel/', '/app-next/leads', '/app-next/leads/']);
-  for (const name of ['copies','messages','search','ai']) { pages.add('/app-next/' + name); pages.add('/app-next/' + name + '/'); }
+  for (const name of ['copies','messages','search','ai','agenda']) { pages.add('/app-next/' + name); pages.add('/app-next/' + name + '/'); }
   return async function serveNextApp(response, pathname) {
     const page = pages.has(pathname);
     // Only the dedicated entry and hashed JS/CSS bundles can be served. No

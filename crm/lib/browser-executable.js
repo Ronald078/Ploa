@@ -7,6 +7,11 @@ function findBrowserExecutable({ env = process.env, platform = process.platform,
 } } = {}) {
   const candidates = [env.PUPPETEER_EXECUTABLE_PATH];
   if (platform === 'win32') {
+    if (preferredBrowser === 'chrome') {
+      for (const base of [env.ProgramFiles || 'C:\\Program Files', env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', env.LOCALAPPDATA]) {
+        if (base) candidates.push(path.win32.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe'));
+      }
+    }
     if(preferredBrowser==='edge')for(const base of [env.ProgramFiles || 'C:\\Program Files',env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)']){
       candidates.push(path.win32.join(base,'Microsoft','Edge','Application','msedge.exe'));
     }

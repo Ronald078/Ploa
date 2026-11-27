@@ -1,6 +1,7 @@
 'use strict';
 const {uniqueConversationEvents}=require('./conversation-events');
 const {confirmedPayments,roundMoney}=require('./commercial-records');
+const {operational,confirmedSend,automaticText}=require('./commercial-evidence');
 const stamp=value=>Date.parse(value)||0;
 const percent=(part,total)=>total?Math.round(part/total*1000)/10:0;
 const median=values=>{
@@ -12,7 +13,7 @@ const median=values=>{
 function approaches(history){
  const seen=new Set();
  return history.filter(event=>{
-  if(event.kind!=='copy'||!event.copyId||event.direction==='in')return false;
+  if(event.kind!=='copy'||!event.copyId||event.direction==='in'||!operational(event)||!confirmedSend(event.confirmation))return false;
   const key=event.messageId?'message:'+event.messageId:JSON.stringify([event.copyId,event.country||'',event.category||'',stamp(event.at)]);
   if(seen.has(key))return false;seen.add(key);return true;
  });
@@ -21,7 +22,7 @@ function approaches(history){
 function analyzeCopies(events,records={}, {now=Date.now()}={}){
  const byContact=new Map(),groups=new Map(),approachDates=[],responseHours=[],closeDays=[];
  for(const event of uniqueConversationEvents(events)){
-  if(!event.contact||!stamp(event.at)||stamp(event.at)>now)continue;
+  if(!event.contact||!stamp(event.at)||stamp(event.at)>now||!operational(event)||!operational(records[event.contact]||{}))continue;
   if(!byContact.has(event.contact))byContact.set(event.contact,[]);
   byContact.get(event.contact).push(event);
  }
@@ -36,12 +37,12 @@ function analyzeCopies(events,records={}, {now=Date.now()}={}){
    const row=groups.get(key);
    if(!row.contacts.has(contact)){row.contacts.set(contact,{response:false,proposal:false,client:false});row.sent++;}
    const counted=row.contacts.get(contact);approachDates.push(copy.at);
-   const firstReply=history.find(event=>event.direction==='in'&&event.actor==='contact'&&String(event.text||'').trim()&&within(event.at));
+   const firstReply=history.find(event=>event.direction==='in'&&event.actor==='contact'&&!automaticText(event.text)&&String(event.text||'').trim()&&within(event.at));
    if(firstReply&&!counted.response){counted.response=true;row.humanResponses++;responseHours.push((stamp(firstReply.at)-start)/3600000);}
-   if(!counted.proposal&&(record.proposals||[]).some(proposal=>within(proposal.sentAt))){counted.proposal=true;row.proposals++;}
-   const accepted=(record.proposals||[]).find(proposal=>within(proposal.acceptedAt));
+   if(!counted.proposal&&(record.proposals||[]).some(proposal=>operational(proposal)&&within(proposal.sentAt))){counted.proposal=true;row.proposals++;}
+   const accepted=(record.proposals||[]).find(proposal=>operational(proposal)&&within(proposal.sentAt)&&within(proposal.acceptedAt)&&stamp(proposal.acceptedAt)>=stamp(proposal.sentAt));
    if(accepted&&!counted.client){counted.client=true;row.clients++;closeDays.push((stamp(accepted.acceptedAt)-start)/86400000);}
-   for(const payment of payments)if(within(payment.at))row.received[payment.currency]=roundMoney((row.received[payment.currency]||0)+payment.amount);
+   for(const payment of payments.filter(operational))if(within(payment.at))row.received[payment.currency]=roundMoney((row.received[payment.currency]||0)+payment.amount);
   }
  }
  const copies=[...groups.values()].map(({contacts,...row})=>({...row,responseRate:percent(row.humanResponses,row.sent),proposalRate:percent(row.proposals,row.sent),clientRate:percent(row.clients,row.sent)}));

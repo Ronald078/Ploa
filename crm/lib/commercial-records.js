@@ -43,9 +43,15 @@ function addPayment(record,body,now=new Date().toISOString()){
  if(body.confirmed!==true)throw fail('Confirme que verificou o recebimento.');
  if(!CURRENCIES.has(body.currency))throw fail('Informe valor e moeda válidos.');
  const fields={amount:moneyAmount(body.amount),currency:body.currency,description:text(body.description,500)};
+ if(body.proposalId!==undefined){
+  if(typeof body.proposalId!=='string'||!body.proposalId||body.proposalId.length>120)throw fail('Proposta vinculada inválida.');
+  fields.proposalId=body.proposalId;
+ }
  const id=requestId(body.requestId),existing=existingRequest(record.payments,id,fields);
  if(existing)return{reused:true,value:existing};
- const value={id:randomUUID(),...fields,confirmed:true,at:now,confirmedBy:'Ronald',...(id?{requestId:id}:{})};
+ const eligible=(record.proposals||[]).filter(proposal=>proposal.status==='accepted'&&proposal.currency===body.currency&&proposal.sentAt&&proposal.acceptedAt&&Date.parse(proposal.acceptedAt)<=Date.parse(now));
+ if(fields.proposalId&&!eligible.some(proposal=>proposal.id===fields.proposalId))throw fail('O recebimento precisa corresponder a uma proposta aceita na mesma moeda.');
+ const value={id:randomUUID(),...fields,...(!fields.proposalId&&eligible.length===1?{proposalId:eligible[0].id}:{}),confirmed:true,at:now,confirmedBy:'manual',...(id?{requestId:id}:{})};
  record.payments.push(value);return{reused:false,value};
 }
 

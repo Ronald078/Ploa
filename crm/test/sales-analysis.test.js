@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {analyzeCopies}=require('../lib/sales-analysis');
 
 const at=hour=>'2026-10-24T'+hour+':00:00Z';
-const copy=(hour,id='one',extra={})=>({contact:'a',direction:'out',actor:'script',kind:'copy',copyId:id,country:'BR',category:'Restaurante',at:at(hour),...extra});
+const copy=(hour,id='one',extra={})=>({contact:'a',direction:'out',actor:'script',kind:'copy',copyId:id,country:'BR',category:'Restaurante',at:at(hour),confirmation:{messageId:extra.messageId||id+hour,ack:1},...extra});
 const reply=hour=>({contact:'a',direction:'in',actor:'contact',text:'Pode explicar.',at:at(hour)});
 
 test('repetição do mesmo registro de copy não perde a resposta nem os resultados',()=>{

@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const fs=require('node:fs'),path=require('node:path');
 const { workspaceFixture } = require('./fixture-helpers');
 const { createRequestHandler } = require('../lib/http-routes');
 const { createHttpTools } = require('../lib/http-tools');
@@ -9,6 +10,7 @@ const { createHttpTools } = require('../lib/http-tools');
 for (const currency of ['BRL', 'EUR', 'USD']) {
   test(`API: proposta → aceite → entrada → saldo em ${currency}, sem antecipar recebimento`, async t => {
     const f = workspaceFixture(t);
+    fs.appendFileSync(path.join(f.root,'ploa_conversas.jsonl'),JSON.stringify({contact:f.contact,direction:'note',kind:'copy',copyId:'fixture-copy',at:'2026-10-22T12:00:00Z',confirmation:{messageId:'fixture-out',ack:1}})+'\n');
     let handler;
     const server = http.createServer((req, res) => handler(req, res));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

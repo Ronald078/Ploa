@@ -3,7 +3,8 @@ const path = require('path');
 const { classifyLeadResponse } = require('./lead-classifier');
 const { planFollowUp } = require('./followup-planner');
 const { uniqueConversationEvents } = require('./conversation-events');
-const {responseMetric}=require('./metrics');
+const {responseMetric,linkageMetric}=require('./metrics');
+const {operational,validAt,confirmedSend,automaticText,reconcileRecords,commercialEvidence,funnelFinance,financialTotals}=require('./commercial-evidence');
 const {confirmedPayments,roundMoney}=require('./commercial-records');
 const {queueFor}=require('./triage');
 const clocks = new Map();
@@ -61,7 +62,13 @@ async function readJson(filePath, fallback, { required = false } = {}) {
 async function readEvents(filePath) {
   try {
     const text = await fs.promises.readFile(filePath, 'utf8');
-    return text.split('\n').filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+    const rows=[];
+    rows.invalidLines=0;
+    for(const line of text.split('\n').filter(line=>line.trim())){
+      try{const row=JSON.parse(line);if(!row||typeof row!=='object'||Array.isArray(row))throw Error();rows.push(row);}
+      catch{rows.invalidLines++;}
+    }
+    return rows;
   } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
 }
 
@@ -174,13 +181,16 @@ function aggregateBaseLeads(rawLeads, mappings) {
     current.pais = value.pais || value.país || current.pais || '';
     current.categoria = value.categoria || current.categoria || '';
     current.cidade = value.cidade || current.cidade || '';
+    current.origem = value.origem || current.origem || 'historico';
+    current.isTest = current.isTest === true || !operational(value);
     current.primeiro_contato = [current.primeiro_contato, value.primeiro_contato]
       .filter(Boolean)
       .sort((a, b) => validDateTimestamp(a) - validDateTimestamp(b))[0] || null;
     current.ultimo_contato = latestIso(current.ultimo_contato, value.ultimo_contato);
     current.ultima_resposta = latestIso(current.ultima_resposta, value.ultima_resposta);
-    current.mensagens_enviadas += asNonNegativeInteger(value.mensagens_enviadas);
-    current.respostas_recebidas += asNonNegativeInteger(value.respostas_recebidas);
+    // Alias counters may describe the same messages; evidence events are deduped separately.
+    current.mensagens_enviadas = Math.max(current.mensagens_enviadas,asNonNegativeInteger(value.mensagens_enviadas));
+    current.respostas_recebidas = Math.max(current.respostas_recebidas,asNonNegativeInteger(value.respostas_recebidas));
     aggregated.set(id, current);
   }
 
@@ -204,7 +214,7 @@ function classification(status, origin, reason, options = {}) {
 }
 
 function deriveClassification(id, baseLead, responseCount, blocked, metadata, automatedResponse, semantic, record = {}) {
-  if (id.endsWith('@lid')) {
+  if (!/^\d{7,16}$/.test(id)) {
     return classification('vinculo_pendente', 'automatica', 'O identificador do WhatsApp ainda não foi associado a um telefone.');
   }
   if (blocked) {
@@ -217,29 +227,19 @@ function deriveClassification(id, baseLead, responseCount, blocked, metadata, au
   const hasNewReply = validDateTimestamp(semantic?.messageAt) > validDateTimestamp(metadata.status_definido_em || metadata.atualizado_em);
   if (STATUS_IDS.has(metadata.status) && (metadata.classificacao_modo === 'manual'
     || FINAL_STATUS.has(metadata.status) || !hasNewReply)) {
-    return classification(metadata.status, 'manual', 'Etapa definida manualmente no CRM.', {
+    return classification(metadata.status, metadata.status_source==='workspace'?'ia_contexto':'manual', metadata.status_source==='workspace'?'Etapa registrada pelo atendimento; evidências comerciais são apuradas separadamente.':'Etapa definida manualmente no CRM.', {
       language: semantic?.language,
       languageLabel: semantic?.languageLabel,
       messageAt: semantic?.messageAt,
     });
   }
-  if (baseLead.status === 'comprou') {
-    return classification('ganho', 'automatica', 'O histórico anterior já registrava este contato como cliente.', {
-      confidence: 1,
-      nextAction: 'Confirmar escopo e iniciar atendimento',
-    });
-  }
-  if((record.proposals||[]).some(item=>item.status==='accepted'&&item.acceptedBy==='explicit-contact-message')){
+  const accepted=(record.proposals||[]).filter(item=>operational(item)&&item.status==='accepted'&&validAt(item.sentAt)&&validAt(item.acceptedAt)&&Date.parse(item.acceptedAt)>=Date.parse(item.sentAt));
+  if(semantic?.status==='perdido'&&!accepted.some(item=>Date.parse(item.acceptedAt)>validDateTimestamp(semantic.messageAt)))return classification('perdido','automatica',semantic.reason,semantic);
+  if(accepted.some(item=>item.acceptedBy==='explicit-contact-message')){
     return classification('ganho','ia_contexto','Aceite explícito registrado em uma proposta apresentada, dentro das regras autorizadas. Pagamento é apurado separadamente.',{nextAction:'Acompanhar os próximos passos e o recebimento'});
   }
-  if((record.proposals||[]).some(item=>item.status==='sent'&&item.createdBy==='ai')&&!['perdido','nao_contatar'].includes(semantic?.status)){
+  if((record.proposals||[]).some(item=>operational(item)&&item.status==='sent'&&validAt(item.sentAt))&&!['perdido','nao_contatar'].includes(semantic?.status)){
     return classification(semantic?.status==='negociacao'?'negociacao':'proposta','ia_contexto','Uma proposta gerada pelo catálogo teve o envio confirmado.',{nextAction:record.memory?.nextStep?.value||'Acompanhar a avaliação da proposta'});
-  }
-  if (baseLead.status === 'quente') {
-    return classification('qualificado', 'automatica', 'O histórico anterior já registrava interesse comercial.', {
-      confidence: null,
-      nextAction: 'Entender a necessidade e preparar diagnóstico',
-    });
   }
   if (automatedResponse) {
     return classification('automatico', 'automatica', 'O script reconheceu uma saudação, menu ou robô de atendimento.', {
@@ -249,18 +249,21 @@ function deriveClassification(id, baseLead, responseCount, blocked, metadata, au
     });
   }
   if (semantic) {
+    if(['proposta','negociacao'].includes(semantic.status)&&!(record.proposals||[]).some(item=>operational(item)&&validAt(item.sentAt))){
+      return classification('respondeu','revisao','A mensagem menciona condições ou proposta, mas não existe apresentação comprovada. Confira antes de avançar.',{...semantic,needsReview:true,suggestedStatus:semantic.status});
+    }
     return classification(semantic.status, semantic.intent==='ai_context' ? 'ia_contexto' : semantic.needsReview ? 'revisao' : 'automatica', semantic.reason, semantic);
   }
+  if(['quente','comprou'].includes(baseLead.status))return classification('respondeu','revisao','A classificação antiga não possui evidência comercial suficiente. O histórico foi preservado para conferência.',{needsReview:true,suggestedStatus:baseLead.status==='comprou'?'ganho':'qualificado'});
   if (responseCount > 0) {
-    return classification('respondeu', 'revisao', 'Existe uma resposta humana sem texto suficiente para classificação segura.', {
+    return classification('respondeu', 'revisao', 'Existe resposta registrada, mas sua origem ou conteúdo ainda não foi verificado.', {
       confidence: null,
       needsReview: true,
       nextAction: 'Ler resposta e classificar interesse',
     });
   }
-  return classification('novo', 'automatica', 'A primeira mensagem foi enviada e ainda não há resposta.', {
-    confidence: 1,
-    nextAction: 'Aguardar resposta',
+  return classification('novo', 'automatica', 'Ainda não há resposta registrada. Verifique a comprovação da abordagem no histórico.', {
+    nextAction: 'Conferir abordagem e acompanhar resposta',
   });
 }
 
@@ -307,6 +310,8 @@ function createCrmStore(projectRoot) {
     workspace: path.join(root, 'ploa_workspace.json'),
     events: path.join(root, 'ploa_conversas.jsonl'),
     sentLog: path.join(root, 'log_envios.json'),
+    sendLedger: path.join(root, 'registro_envios_diarios.jsonl'),
+    testContact:path.join(root,'crm','ai-test-contact.json'),
   };
 
   let writeQueue = Promise.resolve();
@@ -314,7 +319,7 @@ function createCrmStore(projectRoot) {
   let dashboardSignature = '';
 
   async function readSources() {
-    const [rawLeads, responses, automatedResponses, blocked, dailyCounter, pendingSends, contactMappings, crmData] = await Promise.all([
+    const [rawLeads, responses, automatedResponses, blocked, dailyCounter, pendingSends, contactMappings, crmData,testContact] = await Promise.all([
       readJson(paths.leads, {}, { required: true }),
       readJson(paths.responses, []),
       readJson(paths.automatedResponses, []),
@@ -323,13 +328,16 @@ function createCrmStore(projectRoot) {
       readJson(paths.pendingSends, {}),
       readJson(paths.contactMappings, {}),
       readJson(paths.crm, { versao: 1, leads: {} }),
+      readJson(paths.testContact,{}),
     ]);
 
     const mappings = asObject(contactMappings);
-    const [workspace, rawEvents, sentLog] = await Promise.all([
-      readJson(paths.workspace, { records: {} }), readEvents(paths.events), readJson(paths.sentLog, []),
+    const [workspace, rawEvents, sentLog,ledger] = await Promise.all([
+      readJson(paths.workspace, { records: {} }), readEvents(paths.events), readJson(paths.sentLog, []),readEvents(paths.sendLedger),
     ]);
-    const events=uniqueConversationEvents(rawEvents.map(event=>({...event,contact:canonicalId(event.contact||event.numero,mappings)})));
+    const proofEvents=[...rawEvents,...ledger.filter(row=>confirmedSend(row.confirmation)).map(row=>({contact:row.numero,at:row.at,direction:'note',actor:'script',kind:'send_confirmation',confirmation:row.confirmation})),
+      ...asArray(sentLog).filter(row=>row.status==='enviado'&&confirmedSend(row.confirmation)).map(row=>({contact:row.numero,at:row.data,direction:'note',actor:'script',kind:'send_confirmation',confirmation:row.confirmation}))];
+    const events=uniqueConversationEvents(proofEvents.filter(operational).map(event=>({...event,contact:canonicalId(event.contact||event.numero,mappings)})));
     const responseIndex = new Map();
     const automaticIndex = new Map();
     const eventIndex = new Map();
@@ -338,22 +346,30 @@ function createCrmStore(projectRoot) {
       if (!index.has(id)) index.set(id, []);
       index.get(id).push(entry);
     };
-    for (const entry of asArray(responses)) indexInto(responseIndex, entry);
+    const incoming=new Map(events.filter(e=>e.direction==='in'&&e.messageId).map(e=>[`${e.contact}:${e.messageId}`,e]));
+    const automatics=new Set(asArray(automatedResponses).filter(e=>e.categoria==='bot-atendimento'&&e.mensagemId).map(e=>`${canonicalId(e.numero,mappings)}:${e.mensagemId}`));
+    const seenResponses=new Set();
+    for(const entry of asArray(responses).filter(operational)){
+      const id=canonicalId(entry.numero,mappings),key=`${id}:${entry.mensagemId||JSON.stringify([entry.data,entry.texto])}`;
+      if(seenResponses.has(key))continue;seenResponses.add(key);
+      const event=incoming.get(key),actor=automatics.has(key)||event?.actor==='bot'||automaticText(entry.texto)?'bot':event?.actor==='contact'?'contact':'unknown';
+      indexInto(responseIndex,{...entry,actor,source:event?'conversation_event':'legacy_response'});
+    }
     // Eventos novos também alimentam a triagem, mesmo antes de o arquivo legado
     // receber a mensagem. O mesmo ID não conta duas vezes nas duas fontes.
-    for(const event of events)if(event.direction==='in'&&event.actor==='contact'&&event.text){
+    for(const event of events)if(event.direction==='in'&&event.text){
       const id=canonicalId(event.contact,mappings),existing=responseIndex.get(id)||[];
       if(!existing.some(item=>(event.messageId&&item.mensagemId===event.messageId)||(item.texto===event.text&&item.data===event.at))){
-        indexInto(responseIndex,{numero:event.contact,texto:event.text,data:event.at,mensagemId:event.messageId});
+        indexInto(responseIndex,{numero:event.contact,texto:event.text,data:event.at,mensagemId:event.messageId,actor:event.actor==='bot'||automaticText(event.text)?'bot':event.actor==='contact'?'contact':'unknown',source:'conversation_event'});
       }
     }
-    for (const entry of asArray(automatedResponses)) indexInto(automaticIndex, entry);
+    for (const entry of asArray(automatedResponses).filter(operational)) indexInto(automaticIndex, entry);
     for (const index of [responseIndex, automaticIndex]) for (const items of index.values()) items.sort((a,b) => validDateTimestamp(b.data) - validDateTimestamp(a.data));
-    const knownMessages = new Set(events.map((event) => event.messageId).filter(Boolean));
+    const knownMessages = new Set(events.filter(e=>e.direction==='in'&&e.messageId).map(e=>`${e.contact}:${e.messageId}`));
     for (const event of events) indexInto(eventIndex, event);
-    for (const response of asArray(responses)) if (!knownMessages.has(response.mensagemId)) indexInto(eventIndex, {
+    for (const response of asArray(responses).filter(operational)) if (!knownMessages.has(`${canonicalId(response.numero,mappings)}:${response.mensagemId}`)) indexInto(eventIndex, {
       numero: response.numero, id: response.mensagemId || `legacy-in-${response.numero}-${response.data}`,
-      direction: 'in', text: response.texto, at: response.data, actor: 'contact',
+      direction: 'in', text: response.texto, at: response.data, actor: automaticText(response.texto)?'bot':'unknown',source:'legacy_response',
     });
     for (const response of asArray(automatedResponses)) if (!events.some((event) => event.direction === 'out' && event.contact === response.numero && event.text === response.texto && Math.abs(validDateTimestamp(event.at)-validDateTimestamp(response.data)) < 10000)) indexInto(eventIndex, {
       numero: response.numero, id: `legacy-auto-${response.numero}-${response.data}`, direction: 'out',
@@ -374,15 +390,21 @@ function createCrmStore(projectRoot) {
       dailyCounter: asObject(dailyCounter),
       pendingSends: asObject(pendingSends),
       mappings,
-      crmData: normalizeCrmData(crmData),
-      workspace: asObject(workspace), responseIndex, automaticIndex, eventIndex,
+      testContact:typeof testContact?.contact==='string'?canonicalId(testContact.contact,mappings):'',
+      crmData:normalizeCrmData(crmData),
+      crmIndex:Object.entries(normalizeCrmData(crmData).leads).reduce((rows,[key,item])=>{
+        const id=canonicalId(key,mappings),previous=rows[id]||{},newer=validDateTimestamp(item.atualizado_em)>=validDateTimestamp(previous.atualizado_em)?item:previous;
+        rows[id]={...previous,...newer,status_history:[...(previous.status_history||[]),...(item.status_history||[])]};return rows;
+      },{}),
+      invalidEventLines:(rawEvents.invalidLines||0)+(ledger.invalidLines||0),
+      workspace: {...asObject(workspace),records:reconcileRecords(workspace.records,id=>canonicalId(id,mappings))}, responseIndex, automaticIndex, eventIndex,
     };
   }
 
   function mergeLead(id, baseValue, source) {
     const baseLead = asObject(baseValue);
     const record = source.workspace.records?.[id] || {};
-    const metadata = asObject(source.crmData.leads[id]);
+    const metadata = asObject(source.crmIndex[id]);
     const leadResponses = source.responseIndex.get(id) || [];
     const responseCount = Math.max(asNonNegativeInteger(baseLead.respostas_recebidas), leadResponses.length);
     const automatedResponse = (source.automaticIndex.get(id) || [])
@@ -392,9 +414,13 @@ function createCrmStore(projectRoot) {
       responses: leadResponses,
       number: baseLead.numero || id,
     });
-    const aiAnalysis=source.workspace.records?.[id]?.aiAnalysis;
-    const aiCurrent=aiAnalysis && validDateTimestamp(aiAnalysis.sourceMessageAt)===validDateTimestamp(leadResponses[0]?.data)
-      && aiAnalysis.sourceText===String(leadResponses[0]?.texto||'').slice(0,2000) && Boolean(aiAnalysis.evidence);
+    const latestReply=leadResponses[0];
+    if(latestReply?.actor==='bot'&&semantic?.intent!=='opt_out')semantic=null;
+    if(latestReply?.actor==='unknown'&&semantic&&!['opt_out','lost'].includes(semantic.intent))semantic={...semantic,status:'respondeu',needsReview:true,reason:'Texto do histórico preservado, mas sem origem humana verificada. Confira a conversa antes de confirmar o interesse.'};
+    const aiAnalysis=record.aiAnalysis;
+    const aiCurrent=aiAnalysis && validAt(aiAnalysis.sourceMessageAt)&&validAt(latestReply?.data)&&validDateTimestamp(aiAnalysis.sourceMessageAt)===validDateTimestamp(leadResponses[0]?.data)
+      && latestReply?.actor==='contact'&&aiAnalysis.sourceText===String(leadResponses[0]?.texto||'').slice(0,2000)
+      && String(aiAnalysis.evidence||'').trim().length>=4&&String(latestReply.texto).includes(String(aiAnalysis.evidence).trim());
     if(aiCurrent&&semantic?.intent==='human_review'&&aiAnalysis.automatic&&['qualificado'].includes(aiAnalysis.suggestedStatus)){
       semantic={...semantic,status:aiAnalysis.suggestedStatus,suggestedStatus:aiAnalysis.suggestedStatus,
         needsReview:false,reason:aiAnalysis.reason,nextAction:aiAnalysis.nextStep,intent:'ai_context'};
@@ -413,17 +439,19 @@ function createCrmStore(projectRoot) {
       responseCount,
       isBlocked,
       metadata,
-      automatedResponseIsLatest ? automatedResponse : null,
+      latestReply?.actor==='bot'?{data:latestReply.data}:automatedResponseIsLatest ? automatedResponse : null,
       semantic,
       record,
     );
     const latestResponseAt = latestIso(baseLead.ultima_resposta, leadResponses[0]?.data);
     let status = leadClassification.status;
     const triage=record.triageAnalysis;
-    const triageCurrent=triage&&metadata.classificacao_modo!=='manual'&&triage.sourceText===String(leadResponses[0]?.texto||'')
+    const missingHistoryTriage=triage?.category==='missing_history'&&!String(latestReply?.texto||'').trim();
+    const triageCurrent=triage&&(missingHistoryTriage||latestReply?.actor==='contact')&&metadata.classificacao_modo!=='manual'&&triage.sourceText===String(leadResponses[0]?.texto||'')
+      &&(missingHistoryTriage||(String(triage.evidence||'').trim().length>=4&&String(latestReply.texto).includes(String(triage.evidence).trim())))
       &&triage.sourceAt===latestResponseAt&&triage.factsAt===(record.facts?.updatedAt||'');
     if(triageCurrent&&!triage.needsReview&&status==='respondeu'&&['respondeu','qualificado','perdido','nao_contatar','automatico'].includes(triage.suggestedStatus))status=triage.suggestedStatus;
-    const latestActivity = latestIso(baseLead.ultimo_contato, latestResponseAt, metadata.atualizado_em);
+    const latestActivity = latestIso(baseLead.ultimo_contato, latestResponseAt, metadata.atualizado_em,source.eventIndex.get(id)?.at(-1)?.at);
     const nextContact = typeof metadata.proximo_contato === 'string' ? metadata.proximo_contato : '';
     const timezone = metadata.fuso || (String(baseLead.numero || id).startsWith('351') ? 'Europe/Lisbon'
       : String(baseLead.numero || id).startsWith('34') ? 'Europe/Madrid'
@@ -435,17 +463,23 @@ function createCrmStore(projectRoot) {
     const payments = asArray(record.payments);
     const currency = metadata.moeda || (String(baseLead.numero || id).startsWith('55') ? 'BRL'
       : /^(351|34)/.test(baseLead.numero || id) ? 'EUR' : 'USD');
-    const accepted = proposals.filter((p) => p.status === 'accepted' && p.currency === currency);
-    const contracted = accepted.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-    const received = roundMoney(confirmedPayments(record).filter((p) => p.currency === currency)
-      .reduce((sum, p) => sum + p.amount, 0));
+    const {contracted,received}=financialTotals(record,currency);
+    const evidence=commercialEvidence({history:source.eventIndex.get(id),record,metadata:{...metadata,moeda:currency}});
+    const humanReplies=leadResponses.filter(reply=>reply.actor==='contact'&&String(reply.texto||'').trim()&&validAt(reply.data));
+    const responseType=latestReply?.actor==='bot'||(leadClassification.status==='automatico'&&automatedResponseIsLatest)?'automatic':latestReply?.actor==='contact'&&String(latestReply.texto||'').trim()?'human':responseCount>0?'unknown':'none';
 
     const merged = {
       id,
       numero: String(baseLead.numero || id),
       numero_mascarado: maskContact(baseLead.numero || id),
       nome: String(baseLead.nome || '').trim() || 'Contato sem nome',
-      pais: baseLead.pais || (currency === 'BRL' ? 'Brasil' : currency === 'USD' ? 'Estados Unidos' : String(baseLead.numero || id).startsWith('351') ? 'Portugal' : 'Espanha'),
+      pais: baseLead.pais || (/^55/.test(id)?'Brasil':/^351/.test(id)?'Portugal':/^34/.test(id)?'Espanha':/^1/.test(id)?'Estados Unidos / Canadá':'Não identificado'),
+      origem:baseLead.origem||'historico',
+      isTest:baseLead.isTest===true||record.isTest===true||!operational(record)||source.testContact===id,
+      test_source:source.testContact===id?'configured_ai_test_contact':null,
+      evidencias_comerciais:evidence,
+      resposta_tipo:responseType,
+      respostas_humanas_em:humanReplies.map(reply=>reply.data),
       categoria: baseLead.categoria || '',
       cidade: baseLead.cidade || '',
       moeda: currency,
@@ -463,7 +497,7 @@ function createCrmStore(projectRoot) {
       historico_completo: source.eventIndex.get(id) || [],
       classificacao_modo: metadata.classificacao_modo || 'automatica',
       status,
-      status_label: STATUS_LABELS[status],
+      status_label: status==='respondeu'&&responseType!=='human'?'Resposta a verificar':STATUS_LABELS[status],
       classificacao_origem: triageCurrent?'triagem':leadClassification.origin,
       classificacao_confianca: leadClassification.confidence,
       classificacao_motivo: triageCurrent?triage.reason:leadClassification.reason,
@@ -474,6 +508,7 @@ function createCrmStore(projectRoot) {
       classificacao_sugestao: triageCurrent?triage.suggestedStatus:leadClassification.suggestedStatus,
       classificacao_sugestao_label: STATUS_LABELS[triageCurrent?triage.suggestedStatus:leadClassification.suggestedStatus] || STATUS_LABELS[status],
       classificacao_em: leadClassification.messageAt || latestResponseAt,
+      classificacao_evidencia:{source:leadClassification.origin,at:leadClassification.messageAt||latestResponseAt,messageId:latestReply?.mensagemId||null,version:2,verified:!leadClassification.needsReview&&responseType==='human'},
       acao_sugerida: triageCurrent?triage.nextStep:leadClassification.nextAction,
       atendimento_automatico: Boolean(automatedResponse),
       primeiro_contato: baseLead.primeiro_contato || null,
@@ -485,7 +520,7 @@ function createCrmStore(projectRoot) {
       ultima_mensagem: String(leadResponses[0]?.texto || ''),
       respostas: leadResponses.slice(0, 12).map((response) => ({
         texto: String(response.texto || ''),
-        data: response.data || null,
+        data: response.data || null,actor:response.actor||'unknown',
       })),
       proxima_acao: String(metadata.proxima_acao || ''),
       proximo_contato: nextContact,
@@ -498,7 +533,7 @@ function createCrmStore(projectRoot) {
         : null,
       notas: asArray(metadata.notas).slice(-100),
       atualizado_em: metadata.atualizado_em || null,
-      vinculo_pendente: id.endsWith('@lid'),
+      vinculo_pendente: !/^\d{7,16}$/.test(id),
       retorno_atrasado: Boolean(nextContact && (nextContact < today || (nextContact === today && metadata.retorno_hora && metadata.retorno_hora < clock)) && !FINAL_STATUS.has(status)),
       retorno_hoje: Boolean(nextContact && nextContact === today && !FINAL_STATUS.has(status)),
     };
@@ -554,41 +589,38 @@ function createCrmStore(projectRoot) {
     );
 
     const statusCounts = Object.fromEntries(PIPELINE_STATUS.map((item) => [item.id, 0]));
-    for (const lead of leads) statusCounts[lead.status] += 1;
+    for (const lead of leads.filter(operational)) statusCounts[lead.status] += 1;
 
-    const linkedLeads = leads.filter((lead) => !lead.vinculo_pendente);
+    const linkedLeads = leads.filter((lead) => !lead.vinculo_pendente&&operational(lead));
     const withResponse = linkedLeads.filter((lead) => lead.respostas_recebidas > 0).length;
-    const automatedResponses = linkedLeads.filter((lead) => lead.status === 'automatico').length;
+    const automatedResponses = linkedLeads.filter((lead) => lead.resposta_tipo === 'automatic').length;
     const humanResponses = linkedLeads.filter((lead) => (
-      lead.respostas_recebidas > 0 && lead.status !== 'automatico'
+      lead.resposta_tipo === 'human'
     )).length;
     const pendingFollowUps = linkedLeads.filter((lead) => lead.retorno_atrasado || lead.retorno_hoje).length;
-    const opportunities = linkedLeads.filter((lead) => ['qualificado', 'proposta', 'negociacao', 'ganho'].includes(lead.status)).length;
-    const openOpportunities = linkedLeads.filter((lead) => ['qualificado', 'proposta', 'negociacao'].includes(lead.status));
-    const wonLeads = linkedLeads.filter((lead) => lead.status === 'ganho');
+    const opportunities = linkedLeads.filter((lead) => ['qualificado', 'proposta', 'negociacao'].includes(lead.status)).length;
     const currencies = ['BRL', 'EUR', 'USD'];
     const finance = currencies.map((currency) => {
       const contacts = linkedLeads.filter((lead) => lead.moeda === currency);
-      const sales = contacts.filter((lead) => lead.valor_recebido > 0);
-      const received = contacts.reduce((sum, lead) => sum + lead.valor_recebido, 0);
-      return { currency, received, contracted: contacts.reduce((sum, lead) => sum + lead.valor_contratado, 0),
-        receivable: contacts.reduce((sum, lead) => sum + lead.valor_a_receber, 0), sales: sales.length,
-        pipeline: contacts.filter((lead) => ['qualificado', 'proposta', 'negociacao'].includes(lead.status)).reduce((sum, lead) => sum + (lead.valor_estimado || 0), 0),
-        average: sales.length ? received / sales.length : 0 };
+      const sums=linkedLeads.map(lead=>financialTotals({proposals:lead.propostas,payments:lead.pagamentos},currency));
+      const received=roundMoney(sums.reduce((sum,row)=>sum+row.received,0)),sales=sums.filter(row=>row.received>0).length;
+      return { currency, received, contracted: roundMoney(sums.reduce((sum,row)=>sum+row.contracted,0)),
+        receivable:roundMoney(sums.reduce((sum,row)=>sum+row.receivable,0)),sales,
+        pipeline: roundMoney(contacts.filter((lead) => ['qualificado', 'proposta', 'negociacao'].includes(lead.status)).reduce((sum, lead) => sum + (lead.valor_estimado || 0), 0)),
+        average:sales?roundMoney(received/sales):0 };
     });
     const revenueWon = finance[0].received;
     const openPipelineValue = finance[0].pipeline;
-    const valuedSales = linkedLeads.filter((lead) => lead.valor_recebido > 0);
     const averageTicket = finance[0].average;
     const proposalsOpen = linkedLeads.filter((lead) => ['proposta', 'negociacao'].includes(lead.status)).length;
-    const proposalsPresented = linkedLeads.filter((lead) => ['proposta', 'negociacao', 'ganho'].includes(lead.status)).length;
-    const recordedSales = valuedSales.length;
+    const metric=responseMetric(leads);
+    const recordedSales = finance[0].sales;
     const funnelSteps = [
-      { id: 'primeiro_contato', label: 'Primeiro contato', count: linkedLeads.length },
-      { id: 'apresentacao_proposta', label: 'Proposta', count: proposalsPresented },
-      { id: 'conversao_cliente', label: 'Conversão em cliente', count: wonLeads.length },
-      { id: 'vendas', label: 'Venda registrada', count: recordedSales },
-    ];
+      { id: 'primeiro_contato', label: 'Primeiro contato' },
+      { id: 'apresentacao_proposta', label: 'Proposta' },
+      { id: 'conversao_cliente', label: 'Conversão em cliente' },
+      { id: 'vendas', label: 'Venda registrada' },
+    ].map(stage=>({...stage,count:linkedLeads.filter(lead=>lead.evidencias_comerciais.stages[stage.id]).length}));
     const valuesByStatus = Object.fromEntries(STATUS.map((item) => [item.id, 0]));
     for (const lead of linkedLeads) {
       if (lead.moeda === 'BRL') valuesByStatus[lead.status] = (valuesByStatus[lead.status] || 0)
@@ -604,13 +636,20 @@ function createCrmStore(projectRoot) {
       pipeline_options: PIPELINE_STATUS,
       funnel_steps: funnelSteps,
       financeiro_moedas: finance,
-      response_metric:responseMetric(leads),
+      response_metric:metric,
+      linkage_metric:linkageMetric(leads),
+      funnel_finance:currencies.map(currency=>funnelFinance(linkedLeads,currency)),
+      data_quality:{invalid_event_lines:source.invalidEventLines,unverified_outreach:linkedLeads.filter(lead=>!lead.evidencias_comerciais.firstContact).length,
+        unknown_responses:linkedLeads.filter(lead=>lead.resposta_tipo==='unknown').length,incomplete_commercial_history:linkedLeads.filter(lead=>lead.evidencias_comerciais.incomplete).length,
+        excluded_tests:leads.filter(lead=>!operational(lead)).length,latest_activity:latestIso(...linkedLeads.map(lead=>lead.ultima_atividade))},
       resumo: {
         total: linkedLeads.length,
         total_registros: leads.length,
         conversas_sem_vinculo: statusCounts.vinculo_pendente,
         com_resposta: withResponse,
-        taxa_resposta: linkedLeads.length ? Math.round((withResponse / linkedLeads.length) * 1000) / 10 : 0,
+        taxa_resposta: metric.value,
+        abordagens_confirmadas:funnelSteps[0].count,
+        respostas_nao_verificadas:linkedLeads.filter(lead=>lead.resposta_tipo==='unknown').length,
         respostas_totais: withResponse,
         respostas_humanas: humanResponses,
         respostas_automaticas: automatedResponses,
@@ -622,7 +661,7 @@ function createCrmStore(projectRoot) {
         historico_sem_texto:linkedLeads.filter(lead=>lead.fila_atendimento.withoutText).length,
         propostas_abertas: proposalsOpen,
         oportunidades: opportunities,
-        ganhos: statusCounts.ganho,
+        ganhos: funnelSteps[2].count,
         vendas_registradas: recordedSales,
         faturamento_ganho: Math.round(revenueWon * 100) / 100,
         valor_pipeline_aberto: Math.round(openPipelineValue * 100) / 100,
@@ -639,7 +678,7 @@ function createCrmStore(projectRoot) {
     return dashboardCache;
   }
 
-  async function updateLead(id, patch) {
+  async function updateLead(id, patch, {source:changeSource='manual',proposalId=null}={}) {
     if (!id || typeof id !== 'string' || id.length > 160) throw new Error('Identificador de lead inválido.');
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('Atualização inválida.');
 
@@ -652,13 +691,18 @@ function createCrmStore(projectRoot) {
       const leadExists = aggregateBaseLeads(source.rawLeads, source.mappings).has(id);
       if (!leadExists) throw new Error('Lead não encontrado.');
 
-      const current = asObject(source.crmData.leads[id]);
+      const current = asObject(source.crmData.leads[id]||source.crmIndex[id]);
       const next = { ...current };
 
       if (Object.prototype.hasOwnProperty.call(patch, 'status')) {
         if (!STATUS_IDS.has(patch.status)) throw new Error('Etapa do funil inválida.');
         next.status = patch.status;
         next.status_definido_em = new Date().toISOString();
+        const previous=current.status&&current.status_definido_em?{status:current.status,at:current.status_definido_em,source:current.status_source||'manual',currency:current.moeda,id:current.status_reference_id||null}:null;
+        next.status_source=changeSource;
+        next.status_reference_id=proposalId;
+        next.status_history=[...(current.status_history||[]),...(previous?[previous]:[]),{status:patch.status,at:next.status_definido_em,source:changeSource,currency:patch.moeda||current.moeda,id:proposalId}]
+          .filter((item,index,all)=>all.findIndex(other=>other.status===item.status&&other.at===item.at&&other.source===item.source)===index);
       }
       if (Object.prototype.hasOwnProperty.call(patch, 'proxima_acao')) {
         next.proxima_acao = sanitizeText(patch.proxima_acao, 240, 'Próxima ação');

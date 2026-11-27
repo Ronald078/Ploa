@@ -42,7 +42,9 @@ test('andamento visual recupera EPERM transitório e não prende a fila se persi
 });
 
 async function runSender(t, { limit = 2, initial = 0, continuous = true,
-  lockedFile = '', pause = false, pauseAfterLast = false, counterFailure = false } = {}) {
+  lockedFile = '', pause = false, pauseAfterLast = false, counterFailure = false,
+  unconfirmedAt = 0, sdkFailureAt = 0, sdkFailureAll = false, noLidAt = 0, lidAvailable = false,
+  legacyNoLidPending = false } = {}) {
   const parent = fs.realpathSync(os.tmpdir());
   const root = fs.mkdtempSync(path.join(parent, 'ploa-limit-test-'));
   t.after(() => {
@@ -61,6 +63,7 @@ async function runSender(t, { limit = 2, initial = 0, continuous = true,
     exit: code => { result.exits.push(code); fakeProcess.emit('exit'); },
     kill() { throw Object.assign(new Error('missing'), { code: 'ESRCH' }); },
   });
+  fakeProcess.setMaxListeners(100);
   t.after(() => fakeProcess.emit('exit'));
   class Client extends EventEmitter {
     constructor() { super(); this.authStrategy = { destroy: async () => {} }; }
@@ -69,9 +72,20 @@ async function runSender(t, { limit = 2, initial = 0, continuous = true,
     _registerFramenavigatedHandler() {}
     async destroy() { result.destroyed++; }
     async isRegisteredUser() { return true; }
+    async getState() { return 'CONNECTED'; }
+    async getContactLidAndPhone(userIds) {
+      return lidAvailable ? [{ lid: 'resolved-contact@lid', pn: userIds[0] }] : [{}];
+    }
     async sendMessage(to, text) {
       result.sends.push({ to, text });
       if (pauseAfterLast && result.sends.length >= limit - initial) pause = true;
+      if (result.sends.length === noLidAt) throw Error('No LID for user');
+      if (sdkFailureAll || result.sends.length === sdkFailureAt) {
+        throw Error('Evaluation failed: Error: Message was not sent: ERROR_UNKNOWN');
+      }
+      if (result.sends.length === unconfirmedAt) {
+        return { ack: 0, id: { _serialized: `fake-${result.sends.length}` } };
+      }
       // A fulfilled SDK call alone is not confirmation. Model server ACK 1.
       return { ack: 1, id: { _serialized: `fake-${result.sends.length}` } };
     }
@@ -103,10 +117,10 @@ async function runSender(t, { limit = 2, initial = 0, continuous = true,
   const context = vm.createContext({
     __dirname: root, process: fakeProcess,
     console: Object.fromEntries(['log', 'warn', 'error'].map(key => [key, (...args) => result.logs.push(args.join(' '))])),
-    setInterval() { return { unref() {} }; }, clearInterval() {}, clearTimeout() {},
+    setInterval() { return { unref() {} }; }, clearInterval() {}, clearTimeout(timer) { if (timer) timer.cleared = true; },
     setTimeout(fn, ms) {
       if (!ms) { queueMicrotask(fn); return { unref() {} }; }
-      const timer = { fn, ms, unref() {} }; result.timers.push(timer); return timer;
+      const timer = { fn, ms, cleared: false, unref() {} }; result.timers.push(timer); return timer;
     },
     require(name) {
       if (name === 'fs') return fakeFs;
@@ -116,17 +130,29 @@ async function runSender(t, { limit = 2, initial = 0, continuous = true,
       if (name === 'csv-parse/sync') return { parse: () => rows };
       if (name === 'xlsx') return { readFile: () => ({ SheetNames: ['Leads'], Sheets: { Leads: {} } }), utils: { sheet_to_json: () => rows } };
       if (name.endsWith('/whatsapp-bridge')) return { createWhatsAppBridge: () => bridge };
+      if (name.endsWith('/whatsapp-send-confirmation')) {
+        const confirmation = require(path.resolve(path.dirname(source), name));
+        return { ...confirmation, createSendConfirmation: (client, options) => confirmation.createSendConfirmation(client, { ...options, timeoutMs: 5 }) };
+      }
       if (name.endsWith('/operation-settings')) return { DEFAULT_OPERATION_SETTINGS: settings, normalizeOperationSettings: value => value };
       if (name.startsWith('./')) return require(path.resolve(path.dirname(source), name));
       return require(name);
     },
   });
+  if (legacyNoLidPending) {
+    const numero = rows[0].numero;
+    fs.writeFileSync(path.join(root, 'envios_pendentes.json'), JSON.stringify({ [numero]: {
+      numero, erro: 'No LID for user', naoRepetirAutomaticamente: true,
+      confirmationTracked: true, attemptDay: new Date().toISOString().slice(0, 10),
+    } }));
+  }
   vm.runInContext(fs.readFileSync(source, 'utf8'), context, { filename: source });
   vm.runInContext(`salvarContadorDiario({data:dataDeHoje(),enviados:${initial}});whatsappPronto=true;campanhaPloa='fake-run';`, context);
   await vm.runInContext('executarFilaAoFicarPronto()', context);
   result.progress = vm.runInContext('({...andamentoExecucaoEnvios})', context);
   result.counter = JSON.parse(fs.readFileSync(path.join(root, 'contador_diario.json'), 'utf8'));
   result.sent = fs.existsSync(path.join(root, 'numeros_enviados.json')) ? JSON.parse(fs.readFileSync(path.join(root, 'numeros_enviados.json'), 'utf8')) : [];
+  result.pending = fs.existsSync(path.join(root, 'envios_pendentes.json')) ? JSON.parse(fs.readFileSync(path.join(root, 'envios_pendentes.json'), 'utf8')) : {};
   result.resume=async()=>{
     counterFailure=false;lockedFile='';
     await vm.runInContext('executarFilaAoFicarPronto()',context);
@@ -170,6 +196,73 @@ test('sem limite percorre todos os contatos fictícios', async t => {
   assert.equal(result.sends.length, 5);
   assert.equal(result.progress.status, 'concluida');
   assert.equal(result.ipc.at(-1).status, 'completed');
+});
+
+test('envio sem confirmação mantém pendência e a fila avança para o próximo contato', async t => {
+  const result = await runSender(t, { limit: 0, unconfirmedAt: 1 });
+  assert.equal(result.sends.length, 5);
+  assert.equal(result.progress.status, 'concluida');
+  assert.equal(result.counter.enviados, 4);
+  const pendingNumber = result.sends[0].to.replace(/@c\.us$/, '');
+  assert.ok(result.pending[pendingNumber]);
+  assert.equal(result.sent.includes(pendingNumber), false);
+  assert.equal(result.logs.filter(line => line.includes('avançando para o próximo contato')).length, 1);
+});
+
+test('falha explícita do SDK não conta, não repete e a fila avança', async t => {
+  const result = await runSender(t, { limit: 0, sdkFailureAt: 1 });
+  const failedNumber = result.sends[0].to.replace(/@c\.us$/, '');
+  assert.equal(result.sends.length, 5);
+  assert.equal(result.counter.enviados, 4);
+  assert.equal(result.sent.includes(failedNumber), false);
+  assert.equal(result.pending[failedNumber].stage, 'failed');
+  assert.equal(result.pending[failedNumber].sdkSendResultCode, 'ERROR_UNKNOWN');
+  assert.equal(result.logs.filter(line => line.includes('avançando para o próximo contato')).length, 1);
+  assert.ok(result.logs.some(line => line.includes('messageSendResult=ERROR_UNKNOWN')));
+});
+
+test('recusas seguidas do servidor pausam a fila em vez de queimar a lista', async t => {
+  const result = await runSender(t, { limit: 0, sdkFailureAll: true });
+  assert.equal(result.sends.length, 3);
+  assert.equal(result.counter.enviados, 0);
+  assert.equal(result.progress.status, 'pausada_recusas_servidor');
+  assert.match(result.progress.erro, /fila foi pausada/);
+  assert.equal(result.ipc.filter(item => item.type === 'ploa-campaign-finished' && item.status === 'error').length, 1);
+});
+
+test('recusa isolada do servidor não pausa quando o envio seguinte confirma', async t => {
+  const result = await runSender(t, { limit: 0, sdkFailureAt: 2 });
+  assert.equal(result.sends.length, 5);
+  assert.equal(result.progress.status, 'concluida');
+});
+
+test('sem vínculo LID retornado, não repete o PN e a falha não reserva cota', async t => {
+  const result = await runSender(t, { limit: 0, noLidAt: 1 });
+  const failedNumber = result.sends[0].to.replace(/@c\.us$/, '');
+  assert.equal(result.sends.length, 5);
+  assert.equal(result.counter.enviados, 4);
+  assert.equal(result.pending[failedNumber].confirmationTracked, false);
+  assert.equal(result.pending[failedNumber].stage, 'failed');
+  assert.equal(result.logs.some(line => line.includes('vínculo PN/LID validado; tentando pelo LID')), false);
+  assert.ok(result.logs.some(line => line.includes('não retornou um vínculo LID válido')));
+});
+
+test('com LID e telefone correspondentes, tenta uma vez pelo LID e confirma o ACK', async t => {
+  const result = await runSender(t, { limit: 0, noLidAt: 1, lidAvailable: true });
+  assert.equal(result.sends[1].to, 'resolved-contact@lid');
+  assert.equal(result.counter.enviados, 5);
+  assert.equal(result.pending['5511987654300'], undefined);
+});
+
+test('falhas LID antigas deixam de reservar cota sem apagar o bloqueio contra repetição', async t => {
+  const result = await runSender(t, { limit: 1, legacyNoLidPending: true });
+  const failedNumber = '5511987654300';
+  assert.equal(result.sends.length, 1);
+  assert.equal(result.sends[0].to, '5511987654301@c.us');
+  assert.equal(result.counter.enviados, 1);
+  assert.equal(result.pending[failedNumber].confirmationTracked, false);
+  assert.equal(result.pending[failedNumber].stage, 'failed');
+  assert.equal(result.pending[failedNumber].naoRepetirAutomaticamente, true);
 });
 
 test('falha no registro protegido de enviados mantém bloqueio, sem concluir ou repetir', async t => {

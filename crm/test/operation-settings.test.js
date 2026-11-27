@@ -45,6 +45,18 @@ test('salva e relê atraso, limite, localidades e categorias adicionais', async 
   assert.equal(fs.existsSync(`${settingsPath(root)}.bak`), true);
 });
 
+test('limite diário aceita acima de 100 e zero como sem limite', async (context) => {
+  const root = await temporaryRoot(context);
+  for (const dailyLimit of [0, 101, 500]) {
+    await writeOperationSettings(root, { messages: { delayMinSeconds: 40, delayMaxSeconds: 120, dailyLimit }, search: { localities: [], categories: [] } });
+    assert.equal((await readOperationSettings(root)).messages.dailyLimit, dailyLimit);
+  }
+  await assert.rejects(
+    writeOperationSettings(root, { messages: { delayMinSeconds: 40, delayMaxSeconds: 120, dailyLimit: -1 }, search: { localities: [], categories: [] } }),
+    /limite diário/
+  );
+});
+
 test('rejeita configurações que poderiam quebrar a execução', async (context) => {
   const root = await temporaryRoot(context);
 

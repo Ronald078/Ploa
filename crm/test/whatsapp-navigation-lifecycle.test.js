@@ -25,24 +25,34 @@ async function fixture(t) {
   protectNavigationLifecycle(client, { report: item => reports.push(item) });
   async function initialize({ failGoto = false } = {}) {
     // Real installed Puppeteer emitter: Page exposes off(), not removeListener().
-    const page = Object.assign(new puppeteer.EventEmitter(), { goto: async () => { if (failGoto) throw Error('fixture navigation failure'); }, evaluate: async () => true }); let connected = true;
+    const page = Object.assign(new puppeteer.EventEmitter(), {
+      async goto() {
+        this.emit('framenavigated', frame());
+        await new Promise(resolve => setImmediate(resolve));
+        if (failGoto) throw Error('fixture navigation failure');
+      },
+      evaluate: async () => { throw Error("Cannot read properties of null (reading 'Socket')"); },
+    }); let connected = true;
     const on = page.on.bind(page);
     page.on = (event, listener) => { if (event === 'framenavigated') handlers.set(page, listener); return on(event, listener); };
     page.originalOn = page.on; pages.push(page);
     const browser = { newPage: async () => page, isConnected: () => connected, close: async () => { connected = false; }, process: () => null };
     const old = puppeteer.connect; puppeteer.connect = async () => browser;
     try { await client.initialize(); } finally { puppeteer.connect = old; }
+    page.evaluate = async () => true;
     return page;
   }
   const page = await initialize(); t.after(() => client.destroy());
   return { client, counts, reports, page, pages, originalAfter, initialize, handler: page => handlers.get(page) };
 }
 
-test('SDK anterior restaura hooks e mantém eventos da página após inicializar', async t => {
+test('SDK anterior ignora navegação inicial e mantém eventos da página após inicializar', async t => {
   const f = await fixture(t);
   assert.equal(f.page.on, f.page.originalOn);
   assert.equal(f.client.authStrategy.afterBrowserInitialized, f.originalAfter);
   assert.equal(f.page.listenerCount('framenavigated'), 1);
+  assert.equal(f.counts.injected, 1);
+  assert.deepEqual(f.reports, []);
   let calls = 0; f.page.on('fixture-event', () => calls++); f.page.emit('fixture-event');
   assert.equal(calls, 1);
 });

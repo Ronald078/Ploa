@@ -12,7 +12,7 @@ export function financeModel(data, currency, period) {
   const window = data.report.financialWindows?.[period], totals = window?.currencies?.[currency];
   if (!totals) return null;
   const stages = { qualificado: 0, proposta: 0, negociacao: 0, ganho: 0 };
-  for (const lead of data.dashboard.leads || []) if (lead.moeda === currency && Object.hasOwn(stages, lead.status)) {
+  for (const lead of data.dashboard.leads || []) if (!lead.isTest&&!lead.vinculo_pendente&&lead.moeda === currency && Object.hasOwn(stages, lead.status)) {
     stages[lead.status] += Number(lead.status === 'ganho' ? lead.valor_recebido : lead.valor_estimado || 0);
   }
   const rows = (data.report.daily || []).filter(row => row.currency === currency && row.day <= window.period.end && (!window.period.start || row.day >= window.period.start));
@@ -25,9 +25,9 @@ export function financeModel(data, currency, period) {
 }
 
 export function attentionNews(data, now = Date.now()) {
-  const summary = data.dashboard.resumo, leads = data.dashboard.leads || [], { search, messages } = data.operations;
+  const summary = data.dashboard.resumo, leads = (data.dashboard.leads || []).filter(lead=>!lead.isTest&&!lead.vinculo_pendente), { search, messages } = data.operations;
   const latest = (predicate, time = lead => lead.ultima_resposta || lead.ultima_atividade) => leads.filter(predicate).sort((a, b) => (Date.parse(time(b)) || 0) - (Date.parse(time(a)) || 0))[0];
-  const commercialAt = (lead, accepted = false) => [...(lead?.pagamentos || []).map(p => p.at), ...(lead?.propostas || []).map(p => accepted ? p.acceptedAt : p.sentAt)].filter(at => Number.isFinite(Date.parse(at))).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || lead?.atualizado_em;
+  const commercialAt = (lead, accepted = false) => (lead?.evidencias_comerciais?.timeline||[]).filter(e=>accepted?e.stage==='conversao_cliente':e.stage==='apresentacao_proposta').map(e=>e.at).filter(at=>Number.isFinite(Date.parse(at))&&Date.parse(at)<=now).sort((a,b)=>Date.parse(b)-Date.parse(a))[0]||null;
   const name = lead => lead?.nome || lead?.numero_mascarado || 'Contato sem nome';
   const news = [], sale = latest(lead => lead.status === 'ganho', lead => commercialAt(lead, true));
   if (sale && now - Date.parse(commercialAt(sale, true) || 0) < 7 * 86400000) news.push({ score: 100, tone: 'success', title: `${name(sale)} entrou como cliente`, detail: sale.valor_recebido ? `Recebimento confirmado em ${money(sale.valor_recebido, sale.moeda || 'BRL')}.` : 'Aceite registrado; ainda não há pagamento confirmado.', timestamp: commercialAt(sale, true), attention: sale.valor_recebido ? 'vendas' : 'clientes' });
@@ -44,8 +44,8 @@ export function attentionNews(data, now = Date.now()) {
     const lead = latest(lead => ['proposta', 'negociacao'].includes(lead.status), lead => commercialAt(lead));
     news.push({ score: 102, tone: 'commercial', title: `${summary.propostas_abertas} conversa${summary.propostas_abertas === 1 ? '' : 's'} em proposta ou negociação`, detail: lead ? `${name(lead)} está entre as oportunidades mais avançadas.` : 'Acompanhe as oportunidades próximas da conversão.', timestamp: commercialAt(lead), attention: 'propostas' });
   }
-  if (search && Number(search.newLeads) > 0) news.push({ score: 96, tone: 'discovery', title: `${integer(search.newLeads)} lead${Number(search.newLeads) === 1 ? '' : 's'} novo${Number(search.newLeads) === 1 ? '' : 's'} na última busca`, detail: search.lastCity ? `A coleta mais recente passou por ${search.lastCity}.` : 'A base de prospecção recebeu novos contatos.', timestamp: search.updatedAt, targetView: 'search' });
-  if (summary.oportunidades > 0) news.push({ score: 88, tone: 'commercial', title: `${summary.oportunidades} oportunidade${summary.oportunidades === 1 ? '' : 's'} no funil`, detail: 'Contatos com interesse identificado até a etapa de cliente.', attention: 'oportunidades' });
+  if (search && Number(search.newLeads) > 0 && Number.isFinite(Date.parse(search.updatedAt)) && now-Date.parse(search.updatedAt)>=0 && now-Date.parse(search.updatedAt)<7*86400000) news.push({ score: 96, tone: 'discovery', title: `${integer(search.newLeads)} lead${Number(search.newLeads) === 1 ? '' : 's'} novo${Number(search.newLeads) === 1 ? '' : 's'} na última busca`, detail: search.lastCity ? `A coleta mais recente passou por ${search.lastCity}.` : 'A base de prospecção recebeu novos contatos.', timestamp: search.updatedAt, targetView: 'search' });
+  if (summary.oportunidades > 0) news.push({ score: 88, tone: 'commercial', title: `${summary.oportunidades} oportunidade${summary.oportunidades === 1 ? '' : 's'} no funil`, detail: 'Contatos em interesse, proposta ou negociação; exclui clientes já conquistados.', attention: 'oportunidades' });
   const sent = Number(messages?.sentToday ?? summary.enviados_hoje);
   if (sent > 0) news.push({ score: 74, tone: 'neutral', title: `${integer(sent)} contato${sent === 1 ? '' : 's'} novo${sent === 1 ? '' : 's'} abordado${sent === 1 ? '' : 's'} hoje`, detail: 'Acompanhe a execução e o limite diário na área de mensagens.', timestamp: messages?.updatedAt, targetView: 'messages' });
   if (summary.respostas_automaticas > 0) news.push({ score: 48, tone: 'neutral', title: `${summary.respostas_automaticas} atendimento${summary.respostas_automaticas === 1 ? '' : 's'} automático${summary.respostas_automaticas === 1 ? '' : 's'} separado${summary.respostas_automaticas === 1 ? '' : 's'}`, detail: 'Bots e menus não estão sendo tratados como interesse comercial.', attention: 'automaticos' });

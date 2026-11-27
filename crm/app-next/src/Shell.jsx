@@ -12,6 +12,8 @@ const groups = [
 const readCollapsed = () => { try { return localStorage.getItem('ploa-collapsed') === 'true'; } catch { return false; } };
 const titles = Object.fromEntries(groups.flatMap(([,items]) => items.map(([id,title,description]) => [id,{title,description}])));
 
+titles.agenda={title:'Agenda',description:'Retornos e acompanhamento'};
+
 export function Shell({ children, busy, syncLabel, refresh, view = 'overview',account }) {
   const operator=useOperatorName();
   const [collapsed, setCollapsed] = useState(readCollapsed);
@@ -69,7 +71,7 @@ export function Shell({ children, busy, syncLabel, refresh, view = 'overview',ac
         <nav className="side-nav" id="ploa-side-nav" aria-label="Módulos do painel">
           {groups.map(([group, items]) => [group,items.filter(([id])=>!account||account.account.modules[id==='overview'?'dashboard':id])]).filter(([,items])=>items.length).map(([group, items]) => <React.Fragment key={group}>
             <p className="nav-heading">{group}</p>
-            {items.map(([id, name, description]) => <a className="nav-item" key={id} href={pageLink(id)} onClick={() => setOpen(false)} aria-current={id === view ? 'page' : undefined} aria-label={name} title={name}>
+            {items.map(([id, name, description]) => <a className="nav-item" key={id} href={pageLink(id)} onClick={() => setOpen(false)} aria-current={id === (view==='agenda'?'leads':view) ? 'page' : undefined} aria-label={name} title={name}>
               <span className="nav-icon"><Icon name={id} /></span><span><strong>{name}</strong><small>{description}</small></span>
             </a>)}
           </React.Fragment>)}

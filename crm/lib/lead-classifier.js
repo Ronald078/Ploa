@@ -187,10 +187,12 @@ function classifyLeadResponse({ responses = [], number = '' } = {}) {
   const language = detectLanguage(text, number);
   // Frases citadas, condicionais e negações não representam compromisso atual.
   const uncertain = /\b(?:se eu|se nos|se voces|talvez|ainda nao|nao aceito|nao vamos fechar|nao podemos fechar|if i|if we|not accept|no acepto|si acepto)\b/.test(text);
+  const negatedCommercial = /\b(?:nao|nunca|not|don t|didn t|no)\b.{0,55}\b(?:recebi|recebemos|recibi|recibimos|received|receive|review|analisar|revisar|parcelar|parcelamento|desconto|discount|payment plan|payment terms|descuento|pago a plazos|formas de pago)\b/.test(text);
+  const quotedCommercial = /["“”«»]/.test(String(latest.texto)) && /\b(?:proposta|orcamento|proposal|quote|propuesta|presupuesto|desconto|discount|descuento)\b/.test(text);
   let rule = RULES.find((candidate) => matchesAny(text, candidate.patterns)
-    && !(uncertain && ['won', 'proposal_received', 'interest'].includes(candidate.id)));
+    && !((uncertain || negatedCommercial || quotedCommercial) && ['won', 'negotiation', 'proposal_received', 'proposal_request', 'interest'].includes(candidate.id)));
   let contextual = false;
-  if (!rule && !uncertain && text.length < 300) {
+  if (!rule && !uncertain && !negatedCommercial && !quotedCommercial && text.length < 300) {
     // Uma confirmação breve não apaga uma etapa sustentada por mensagem anterior.
     const neutral = /^(?:ok|okay|certo|entendi|obrigad[oa]|obrigad[oa]s|thanks|thank you|gracias|perfeito|perfect|bom dia|boa tarde|boa noite|ola|oi|hello|hi)[\sa-z0-9]*$/.test(text);
     if (neutral) for (const previous of responses.slice(1, 8)) {
@@ -208,7 +210,7 @@ function classifyLeadResponse({ responses = [], number = '' } = {}) {
       suggestedStatus: 'respondeu',
       confidence: null,
       needsReview: true,
-      reason: 'A mensagem é humana, mas não possui sinais suficientes para definir a etapa comercial com segurança.',
+      reason: 'O texto não comprova uma etapa comercial. É necessário conferir a origem e o contexto da resposta.',
       nextAction: 'Ler resposta e classificar interesse',
       language,
       languageLabel: LANGUAGE_LABELS[language],

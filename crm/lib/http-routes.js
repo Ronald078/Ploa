@@ -4,6 +4,7 @@ const {handleCreativeRoute}=require('./creative-routes');
 const {panelRedirect}=require('./panel-navigation');
 const {timingSafeEqual}=require('node:crypto');
 const {requireSetup,markConfigured}=require('./account-setup');
+const {createProcessStreams}=require('./process-stream');
 function createRequestHandler({
   HOST,
   PORT,
@@ -45,6 +46,7 @@ function createRequestHandler({
   writeCopySettings,
   isShuttingDown = () => false
 }) {
+  const processStreams=createProcessStreams(()=>getProcessesSnapshot?.()||{});
   return async (request, response) => {
   if (!new Set([HOST + ':' + PORT, 'localhost:' + PORT]).has(String(request.headers.host || '').toLowerCase())) {
     sendJson(response,403,{erro:'O painel aceita somente o endereço local configurado.'}); return;
@@ -204,7 +206,7 @@ function createRequestHandler({
     if (request.method === 'GET' && pathname === '/api/messages-audience') {
       if (!requestIsLocalAndSameOrigin(request)) { sendJson(response,403,{erro:'Origem não permitida.'});return; }
       if (!getMessageAudience) { sendJson(response,503,{erro:'Reabra o Ploa para carregar a seleção de país.'});return; }
-      try { sendJson(response,200,await getMessageAudience(requestUrl.searchParams.get('country') || '')); }
+      try { sendJson(response,200,await getMessageAudience(requestUrl.searchParams.get('country') || '',{targetCategory:requestUrl.searchParams.get('category')||'',targetCity:requestUrl.searchParams.get('city')||''})); }
       catch (error) { sendJson(response,error.statusCode || 503,{erro:error.statusCode ? error.message : 'Não foi possível contar os contatos. Tente atualizar a seleção.'}); }
       return;
     }
@@ -221,6 +223,11 @@ function createRequestHandler({
       return;
     }
 
+    const streamRoute=pathname.match(/^\/api\/processes\/(messages|search)\/events$/);
+    if(request.method==='GET'&&streamRoute){
+      if(!requestIsLocalAndSameOrigin(request)){sendJson(response,403,{erro:'Origem não permitida.'});return;}
+      applySecurityHeaders(response);processStreams.open(request,response,streamRoute[1]);return;
+    }
     if (request.method === 'GET' && pathname === '/api/processes') {
       sendJson(response, 200, getProcessesSnapshot());
       return;

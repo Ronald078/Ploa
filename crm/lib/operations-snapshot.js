@@ -4,6 +4,7 @@ const path = require('node:path');
 const { localDateKey } = require('./store');
 const { readSmallJson } = require('./json-files');
 function createOperationsSnapshot({ PROJECT_ROOT, sheetMetrics }) {
+let toolsProbe=null,toolsProbeAt=0;
 const operationFiles = {
   searchProgress: path.join(PROJECT_ROOT, 'progresso_busca.json'),
   searchTelemetry: path.join(PROJECT_ROOT, 'andamento_busca.json'),
@@ -71,12 +72,13 @@ async function getOperationsSnapshot() {
   const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
   const userProfile = process.env.USERPROFILE || '';
 
-  const [ffmpegInstalled, tesseractInstalled, ollamaInstalled, ollamaHasModel] = await Promise.all([
+  if(!toolsProbe||Date.now()-toolsProbeAt>=60000){toolsProbeAt=Date.now();toolsProbe=Promise.all([
     directoryContainsPrefix(path.join(localAppData, 'Microsoft', 'WinGet', 'Packages'), 'Gyan.FFmpeg_'),
     fs.promises.access(path.join(programFiles, 'Tesseract-OCR', 'tesseract.exe')).then(() => true).catch(() => false),
     fs.promises.access(path.join(localAppData, 'Programs', 'Ollama', 'ollama.exe')).then(() => true).catch(() => false),
     directoryHasFiles(path.join(userProfile, '.ollama', 'models', 'manifests')),
-  ]);
+  ]);}
+  const [ffmpegInstalled, tesseractInstalled, ollamaInstalled, ollamaHasModel] = await toolsProbe;
 
   return {
     search: {

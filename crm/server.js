@@ -91,6 +91,7 @@ async function shutdown() {
   sheetMetrics.close?.();
   if (shuttingDown) return;
   shuttingDown=true;
+  await getMessageAudience.close?.();
   await remoteAccess?.close();
   if(creativeMiner)await creativeMiner.close();
   workspace.close();

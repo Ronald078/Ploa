@@ -90,3 +90,125 @@ test('resultado técnico SUCCESS não substitui ACK nem conta sucesso diante de 
   await assert.rejects(gate.send(() => client.sendMessage()), { code: 'PLOA_SEND_UNCONFIRMED', cause: 'negative_ack' });
   await tick(); assert.equal(reports[0].valueCode, 'SUCCESS');
 });
+
+test('correlaciona resultados internos por tentativa sem persistir token, telefone ou mensagem', async t => {
+  const reports = [], root = temporaryRoot(t), persist = createSendDiagnostics(root);
+  const record = data => { reports.push(data); persist(data); };
+  const action = {
+    addAndSendMsgToChat(chat, message) {
+      const id = `true_${chat.key}@c.us_fixture`;
+      const model = { id: { _serialized: id }, ack: 1 };
+      return [Promise.resolve(model), Promise.resolve({
+        messageSendResult: chat.resultCode,
+        phone: '5511999999999', body: 'PRIVATE-FIXTURE', message,
+      })];
+    },
+  };
+  const context = vm.createContext({ window: { require: () => action } });
+  const page = {
+    async exposeFunction(name, callback) { context.window[name] = callback; },
+    async evaluate(fn, ...args) { return vm.runInContext('(' + fn.toString() + ')', context)(...args); },
+  };
+  const client = Object.assign(new EventEmitter(), {
+    pupPage: page,
+    async sendMessage(chat, text, options) {
+      const pair = action.addAndSendMsgToChat(chat, { text, ...options.extra });
+      await pair[1];
+      return pair[0];
+    },
+  });
+  attachSendDiagnostics(client, { record });
+  const gate = createSendConfirmation(client, { timeoutMs: 100, onDiagnostic: data => record(safeRecord(data)) });
+  t.after(() => gate.close());
+
+  const first = gate.send(() => client.sendMessage({ key: 'first', resultCode: 'SUCCESS' }, 'PRIVATE-TEXT', { waitUntilMsgSent: true }));
+  const second = gate.send(() => client.sendMessage({ key: 'second', resultCode: 'ERROR_UNKNOWN' }, 'PRIVATE-TEXT', { waitUntilMsgSent: true }));
+  await Promise.all([first, second]);
+  await tick(); await tick();
+
+  const starts = reports.filter(item => item?.phase === 'send_started');
+  const outcomes = reports.filter(item => item?.phase === 'resolved');
+  assert.equal(starts.length, 2);
+  assert.equal(outcomes.length, 2);
+  assert.notEqual(starts[0].attemptId, starts[1].attemptId);
+  const outcomeFor = code => outcomes.find(item => item.fields?.some(field =>
+    field.field === 'messageSendResult' && field.code === code));
+  assert.equal(outcomeFor('SUCCESS')?.attemptId, starts[0].attemptId);
+  assert.equal(outcomeFor('ERROR_UNKNOWN')?.attemptId, starts[1].attemptId);
+  const file = path.join(root, 'diagnostico_envios_whatsapp.jsonl');
+  const persisted = fs.readFileSync(file, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const persistedOutcomes = persisted.filter(item => item.phase === 'resolved');
+  assert.equal(persistedOutcomes.length, 2);
+  assert.deepEqual(new Set(persistedOutcomes.map(item => item.attemptId)), new Set(starts.map(item => item.attemptId)));
+  const serialized = JSON.stringify({ reports, persisted });
+  for (const secret of ['attemptToken', 'PRIVATE', '5511999999999', 'true_first', 'true_second']) {
+    assert.ok(!serialized.includes(secret));
+  }
+});
+
+function missingSdkResult({ idProperty = '_serialized', modelHasId = true } = {}) {
+  let calls = 0;
+  const messageId = 'true_5511999999999@c.us_test-id';
+  const client = new EventEmitter();
+  const action = {
+    addAndSendMsgToChat(_chat, message) {
+      calls++;
+      assert.deepEqual(Object.keys(message).sort(), ['id', 'preserved']);
+      return [Promise.resolve(modelHasId ? message : undefined), Promise.resolve({ messageSendResult: 'OK' })];
+    },
+  };
+  const context = vm.createContext({ window: { require: () => action } });
+  client.pupPage = {
+    async exposeFunction(name, callback) { context.window[name] = callback; },
+    async evaluate(fn, ...args) { return vm.runInContext('(' + fn.toString() + ')', context)(...args); },
+  };
+  client.sendMessage = async (_chat, _text, options) => {
+    const [, outcome] = action.addAndSendMsgToChat({}, { id: { [idProperty]: messageId }, ...options.extra });
+    await outcome;
+    return undefined;
+  };
+  attachSendDiagnostics(client, { receiptTimeoutMs: 25 });
+  const send = gate => gate.send(() => client.sendMessage('fixture', 'text', {
+    waitUntilMsgSent: true, extra: { preserved: true },
+  }));
+  return { client, messageId, send, calls: () => calls };
+}
+
+test('envio com retorno vazio reaproveita o ID da tentativa e o ACK recebido antes do retorno', async t => {
+  const f = missingSdkResult(), gate = createSendConfirmation(f.client, { timeoutMs: 100 });
+  t.after(() => gate.close());
+  f.client.emit('message_ack', { id: f.messageId }, 1);
+  const message = await f.send(gate);
+  assert.equal(gate.receipt(message).messageId, f.messageId);
+  assert.equal(gate.receipt(message).ack, 1);
+  assert.equal(f.calls(), 1);
+});
+
+test('retorno vazio é confirmado pela consulta do ID exato ou segue pendente se o ACK for alheio', async t => {
+  const f = missingSdkResult(), gate = createSendConfirmation(f.client, { timeoutMs: 40 });
+  t.after(() => gate.close());
+  f.client.emit('message_ack', { id: 'true_5511999999999@c.us_other' }, 2);
+  f.client.getMessageById = async id => {
+    assert.equal(id, f.messageId);
+    return { id: 'true_5511999999999@c.us_other', ack: 2 };
+  };
+  await assert.rejects(f.send(gate), { code: 'PLOA_SEND_UNCONFIRMED', cause: 'timeout' });
+  assert.equal(f.calls(), 1);
+  f.client.getMessageById = async id => ({ id, ack: 2 });
+  const message = await f.send(gate);
+  assert.equal(gate.receipt(message).ack, 2);
+  assert.equal(f.calls(), 2);
+});
+
+test('ID novo em $1 recupera retorno vazio tanto no modelo quanto na chave original do envio', async t => {
+  for (const modelHasId of [true, false]) {
+    const f = missingSdkResult({ idProperty: '$1', modelHasId });
+    const gate = createSendConfirmation(f.client, { timeoutMs: 100 });
+    t.after(() => gate.close());
+    f.client.emit('message_ack', { id: { $1: f.messageId } }, 1);
+    const message = await f.send(gate);
+    assert.equal(gate.receipt(message).messageId, f.messageId);
+    assert.equal(gate.receipt(message).ack, 1);
+    assert.equal(f.calls(), 1);
+  }
+});

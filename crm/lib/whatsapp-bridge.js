@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { idOf: serializedMessageId } = require('./whatsapp-send-confirmation');
 
 // Exclusivo do painel local. Não abre outra sessão do WhatsApp.
 function createWhatsAppBridge(root, { independent = false } = {}) {
@@ -16,7 +17,7 @@ function createWhatsAppBridge(root, { independent = false } = {}) {
   let deliveryActor = null;
   let lastWarning = 0;
   let sessionStartedAt = 0;
-  const idOf = (message) => typeof message?.id === 'string' ? message.id : message?.id?._serialized || message?.id?.id || '';
+  const idOf = (message) => serializedMessageId(message) || message?.id?.id || '';
   const contactOf = (contact) => String(contact).replace(/@c\.us$/, '');
   const sendKey = (contact,text) => JSON.stringify([contactOf(contact),text]);
   function pruneSends() {

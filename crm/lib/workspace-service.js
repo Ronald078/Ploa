@@ -11,6 +11,7 @@ const {defaults:businessDefaults,normalizeBusiness,captureMemory,decideAutonomou
 const {uniqueConversationEvents,isOutgoingEcho}=require('./conversation-events');
 const {dayKey,financialWindows}=require('./metrics');
 const {addProposal,addPayment,confirmedPayments,roundMoney}=require('./commercial-records');
+const {confirmedSend,operational}=require('./commercial-evidence');
 const {describeAiRuntime}=require('./ai-runtime');
 const {generateWithReview}=require('./ai-result-review');
 const {confirmedScopeResult,negotiationResult}=require('./commercial-transition');
@@ -109,7 +110,9 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
   async function ingest(raw) {
     const id = contactId(raw.contact);
     const event = { contact: id, messageId: clean(raw.messageId, 220), direction: ['in','out','note'].includes(raw.direction) ? raw.direction : 'in',
-      contactName:clean(raw.contactName,160),origin:raw.origin==='whatsapp_external'?'whatsapp_external':'',
+      contactName:clean(raw.contactName,160),origin:['whatsapp_external','test','simulation','fixture'].includes(raw.origin)?raw.origin:'',
+      ...(raw.isTest===true?{isTest:true}:{}),
+      ...(confirmedSend(raw.confirmation)?{confirmation:{messageId:raw.confirmation.messageId,ack:raw.confirmation.ack}}:{}),
       text: clean(raw.text, 16000), actor: ['script','human','bot','ai'].includes(raw.actor) ? raw.actor : 'contact',
       at: raw.at && Number.isFinite(Date.parse(raw.at)) ? raw.at : new Date().toISOString(),
       ...(raw.kind === 'copy' ? { kind:'copy', copyId:clean(raw.copyId,64), copyPreview:clean(raw.copyPreview,2500), country:clean(raw.country,60), category:clean(raw.category,80) } : {}) };
@@ -342,7 +345,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       }
       return record;
     });
-    if (leadPatch) await store.updateLead(id,leadPatch);
+    if (leadPatch) await store.updateLead(id,leadPatch,{source:body.action==='payment'?'workspace':'manual',proposalId:body.proposalId||null});
     return result;
   }
   async function nextDelivery() {
@@ -516,7 +519,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
           job.status='ready';job.reason='Resposta simples liberada pelo modo automático.';
         }
       });
-      if(closePatch)await store.updateLead(lead.id,closePatch);
+      if(closePatch)await store.updateLead(lead.id,closePatch,{source:'workspace'});
     } catch(error) {
       nextRequestAt=Math.max(nextRequestAt,Date.now()+(error.retryAfterMs||10000));
       await mutate(data=>{
@@ -562,20 +565,33 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     }catch(error){if(error.retryAfterMs)nextRequestAt=Math.max(nextRequestAt,Date.now()+error.retryAfterMs);throw error;}
     finally{thinking=false;}
   }
-  async function reports() {
-    const data=read();const byDay=new Map();const byCurrency={},today=dayKey(Date.now());
-    for(const record of Object.values(data.records)) for(const payment of confirmedPayments(record)){
+  let cachedReport=null,reportFlight=null;
+  async function reportSignature(snapshot){
+    const stats=await Promise.all([file,eventFile,runFile].map(async name=>{try{const s=await fs.promises.stat(name,{bigint:true});return `${s.size}:${s.mtimeNs}`;}catch{return 'missing';}}));
+    return [snapshot.resumo?.atualizado_em,...stats].join('|');
+  }
+  async function reports(){
+    const snapshot=await store.getDashboard(),key=await reportSignature(snapshot);
+    if(cachedReport?.key===key&&Date.now()-cachedReport.at<30000)return cachedReport.value;
+    if(reportFlight?.key===key)return reportFlight.promise;
+    const promise=buildReports(snapshot).then(async value=>{if(await reportSignature(snapshot)===key)cachedReport={key,value,at:Date.now()};return value;}).finally(()=>{if(reportFlight?.promise===promise)reportFlight=null;});
+    reportFlight={key,promise};return promise;
+  }
+  async function buildReports(snapshot) {
+    const data=read(),leads=snapshot.leads.filter(lead=>!lead.vinculo_pendente&&operational(lead));
+    const records=Object.fromEntries(leads.map(lead=>[lead.id,{proposals:lead.propostas,payments:lead.pagamentos}]));
+    const byDay=new Map();const byCurrency={},today=dayKey(Date.now());
+    for(const record of Object.values(records)) for(const payment of confirmedPayments(record).filter(operational)){
       const day=dayKey(payment.at);if(!day||day>today)continue;const key=`${day}|${payment.currency}`;
       byDay.set(key,{day,currency:payment.currency,received:roundMoney((byDay.get(key)?.received||0)+payment.amount)});
       byCurrency[payment.currency]=roundMoney((byCurrency[payment.currency]||0)+payment.amount);
     }
     let runs=[];try{runs=fs.readFileSync(runFile,'utf8').split('\n').filter(Boolean).flatMap((line)=>{try{return[JSON.parse(line)];}catch{return[];}}).slice(-100).reverse();}catch{}
-    const leads=(await store.getDashboard()).leads;
-    const analysis=analyzeCopies(events(),data.records);
+    const analysis=analyzeCopies(leads.flatMap(lead=>lead.historico_completo),records);
     const followUps=leads.map(lead=>({contact:lead.id,name:lead.nome,...planFollowUp(lead,data.records[lead.id])}))
       .filter(item=>item.action).sort((a,b)=>a.priority-b.priority||a.date.localeCompare(b.date));
     const aiJobs=data.jobs.filter(job=>job.kind==='ai');
-    return{daily:[...byDay.values()].sort((a,b)=>a.day.localeCompare(b.day)),financialWindows:financialWindows(data.records,leads),byCurrency,runs,...analysis,
+    return{daily:[...byDay.values()].sort((a,b)=>a.day.localeCompare(b.day)),financialWindows:financialWindows(records,leads),byCurrency,runs,...analysis,
       followUps:followUps.slice(0,60),followUpCount:followUps.length,
       attention:leads.filter(lead=>data.records[lead.id]?.attention&&!data.records[lead.id].attention.resolvedAt).map(lead=>({contact:lead.id,name:lead.nome,...data.records[lead.id].attention})),
       ai:{drafts:aiJobs.filter(j=>j.status==='draft').length,approved:aiJobs.filter(j=>j.status==='approved').length,

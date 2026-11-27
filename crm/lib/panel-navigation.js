@@ -1,5 +1,5 @@
 'use strict';
-const migrated={overview:'/app-next/dashboard',funnel:'/app-next/funnel',leads:'/app-next/leads',copies:'/app-next/copies',messages:'/app-next/messages',search:'/app-next/search',ai:'/app-next/ai'};
+const migrated={agenda:'/app-next/agenda',overview:'/app-next/dashboard',funnel:'/app-next/funnel',leads:'/app-next/leads',copies:'/app-next/copies',messages:'/app-next/messages',search:'/app-next/search',ai:'/app-next/ai'};
 const operational=new Set(['ads']);
 function panelRedirect(url){
  if(!['/','/index.html','/operacao'].includes(url.pathname))return null;

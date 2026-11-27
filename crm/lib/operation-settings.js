@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { targetCountry } = require('./outreach-scope');
+const { targetCountry,audienceFilter } = require('./outreach-scope');
 
 const SETTINGS_FILE = 'configuracoes_operacao.json';
 const SUPPORTED_MARKETS = Object.freeze([
@@ -133,12 +133,14 @@ function normalizeOperationSettings(raw = {}) {
       delayMinSeconds,
       delayMaxSeconds,
       targetCountry: targetCountry(messages.targetCountry),
+      ...(messages.targetCategory!==undefined&&messages.targetCategory!==''?{targetCategory:audienceFilter(messages.targetCategory)}:{}),
+      ...(messages.targetCity!==undefined&&messages.targetCity!==''?{targetCity:audienceFilter(messages.targetCity)}:{}),
       dailyLimit: normalizeInteger(
         messages.dailyLimit,
         DEFAULT_OPERATION_SETTINGS.messages.dailyLimit,
-        'O limite diário',
-        1,
-        100,
+        'O limite diário (0 = sem limite)',
+        0,
+        100000,
       ),
     },
     search: {

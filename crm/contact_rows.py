@@ -99,7 +99,7 @@ def read_rows(file):
                 continue
             row = {name: values.get(column, '') for column, name in columns.items()}
             if row.get(field):
-                result.append([row[field], row.get('país') or row.get('pais') or 'Brasil', row.get('ddi', ''), row.get('categoria', ''), numeric_formats.get(phone_column)])
+                result.append([row[field], row.get('país') or row.get('pais') or 'Brasil', row.get('ddi', ''), row.get('categoria', ''), numeric_formats.get(phone_column), row.get('cidade', '')])
         return result
 
 

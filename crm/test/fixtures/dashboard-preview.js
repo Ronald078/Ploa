@@ -10,7 +10,11 @@ async function startPreview(buildRoot) {
   await fs.access(path.join(root, 'index.html'));
   const campaign = { status: 'stopped' }, attendance = { status: 'stopped', connection: 'reconnecting' };
   const operations = { search: {}, messages: { executionStatus: 'reconectando', executionSent: 2, executionTarget: 5 }, bases: {} };
-  const dashboard = { resumo: { total: 5, taxa_resposta: 0, retornos_pendentes: 0, acao_ronald: 0, propostas_abertas: 0, oportunidades: 0, enviados_hoje: 0, respostas_automaticas: 0, sem_resposta: 0 }, leads: [], funnel_steps: [] };
+  const dashboard = { resumo: { total: 9, taxa_resposta: 33.3, retornos_pendentes: 0, acao_ronald: 0, propostas_abertas: 0, oportunidades: 0, enviados_hoje: 0, respostas_automaticas: 1, sem_resposta: 0,por_status:{} }, leads: [],
+    linkage_metric:{value:90,numerator:9,denominator:10,scope:'Contatos fictícios vinculados a um telefone. Não mede resposta ou conversão.'},
+    response_metric:{value:33.3,numerator:1,denominator:3,automaticCount:1,unknownCount:2},data_quality:{invalid_event_lines:0},
+    funnel_steps:[{id:'primeiro_contato',label:'Primeiro contato',count:3},{id:'apresentacao_proposta',label:'Proposta',count:2},{id:'conversao_cliente',label:'Conversão em cliente',count:1},{id:'vendas',label:'Venda registrada',count:1}],
+    funnel_finance:[{currency:'BRL',sales:1,received:100,average:100}] };
   let handler, tools;
   const server = http.createServer(async (req, res) => {
     try {
@@ -31,6 +35,7 @@ async function startPreview(buildRoot) {
       }
       if (url.pathname === '/api/dashboard') { tools.sendJson(res, 200, dashboard); return; }
       if (url.pathname === '/api/reports') { tools.sendJson(res, 200, {}); return; }
+      if (url.pathname === '/api/copies') { tools.sendJson(res, 200, {settings:{firstContact:{},automaticReplies:{categorias:{}}}}); return; }
       if (url.pathname === '/api/account-context') { tools.sendJson(res, 404, {}); return; }
       if (!['/api/operations', '/healthz'].includes(url.pathname) && !/^\/(?:styles(?:\/|\.css$)|assets\/|ploa-[a-z-]+\.css$)/.test(url.pathname)) { res.writeHead(404); res.end(); return; }
       await handler(req, res);

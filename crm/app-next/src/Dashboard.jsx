@@ -12,8 +12,8 @@ const save = (key, value) => { try { localStorage.setItem(key, value); } catch {
 const Link = ({ view = 'leads', attention, status, children, className = 'text-action', ...props }) => <a className={className} href={pageLink(view, attention, status)} {...props}>{children}</a>;
 
 function Hero({ data }) {
-  const news = attentionNews(data), metric = data.dashboard.response_metric;
-  const value = metric?.value ?? data.dashboard.resumo.taxa_resposta;
+  const news = attentionNews(data), metric = data.dashboard.linkage_metric;
+  const value = metric?.value;
   const circleLength = 2 * Math.PI * 54;
   return <div className="overview-hero">
     <div className="command-copy">
@@ -27,9 +27,9 @@ function Hero({ data }) {
       </div>
       <div className="hero-actions"><Link>Abrir fila de leads</Link><span className="live-indicator"><i />Atualização automática a cada 30 segundos</span></div>
     </div>
-    <div className="response-visual" aria-label={`${percent(value)}. ${metric?.numerator ?? 0} de ${metric?.denominator ?? 0} contatos com resposta registrada, incluindo atendimentos automáticos.`}>
-      <svg className="response-ring" viewBox="0 0 140 140" aria-hidden="true"><circle className="response-ring-track" cx="70" cy="70" r="54" /><circle className="response-ring-value" cx="70" cy="70" r="54" style={{ strokeDasharray: circleLength, strokeDashoffset: circleLength * (1 - Math.min(100, Math.max(0, value)) / 100) }} /></svg>
-      <div className="response-ring-copy"><strong data-metric="response">{percent(value)}</strong><span>Respostas</span></div>
+    <div className="response-visual" title={metric?.scope} aria-label={`${value==null?'Sem medição':percent(value)}. ${metric?.numerator ?? 0} de ${metric?.denominator ?? 0} contatos vinculados a um telefone. Não é taxa de resposta ou conversão.`}>
+      <svg className="response-ring" viewBox="0 0 140 140" aria-hidden="true"><circle className="response-ring-track" cx="70" cy="70" r="54" /><circle className="response-ring-value" cx="70" cy="70" r="54" style={{ strokeDasharray: circleLength, strokeDashoffset: circleLength * (1 - Math.min(100, Math.max(0, value??0)) / 100) }} /></svg>
+      <div className="response-ring-copy"><strong data-metric="linkage">{value==null?'—':percent(value)}</strong><span>Vinculados</span></div>
     </div>
   </div>;
 }
@@ -39,12 +39,12 @@ function Sources({ data }) {
   const sources = [
     ['Planilha atual', data.operations.bases?.sheet, 'linhas; podem incluir registros ainda não prospectados'],
     ['Último lote de disparos', data.operations.bases?.lastRun, 'contatos na lista usada naquela execução'],
-    ['Contatos acompanhados', { value: data.dashboard.resumo.total, source: 'Histórico do CRM', updatedAt: data.dashboard.resumo.atualizado_em }, 'telefones identificados no acompanhamento'],
+    ['Contatos acompanhados', { value: data.dashboard.resumo.total, source: 'Última atividade registrada no CRM', updatedAt: data.dashboard.data_quality?.latest_activity }, 'telefones identificados no acompanhamento'],
   ];
   return <div className="ploa-base-strip" aria-label="Bases dos indicadores">{sources.map(([label, source, description]) => <article className="ploa-base-item" key={label}>
     <span>{label}</span><strong>{source?.value == null ? '—' : integer(source.value)}</strong><small>{source?.value == null ? 'Sem medição disponível' : description}</small>
     <small className="ploa-source-date">{source?.source || 'Fonte ainda não carregada'}{source?.updatedAt ? ' · ' + dateLabel(source.updatedAt, true) : ''}</small>
-    {label === 'Contatos acompanhados' && metric ? <small>{metric.automaticCount} com atendimento automático · {metric.withoutText} respostas sem texto disponível. A taxa histórica inclui todos os contatos com resposta registrada.</small> : null}
+    {label === 'Contatos acompanhados' && metric ? <small>{metric.automaticCount} automáticos · {metric.unknownCount} respostas não verificadas. Resposta humana após envio confirmado: {metric.value==null?'sem base comprovada':`${percent(metric.value)} (${metric.numerator}/${metric.denominator})`}. {data.dashboard.data_quality?.unverified_outreach||0} contatos sem comprovação de abordagem.{data.dashboard.data_quality?.invalid_event_lines>0?` Atenção: ${data.dashboard.data_quality.invalid_event_lines} registros de evento ilegíveis; medição incompleta.`:''}</small> : null}
   </article>)}</div>;
 }
 

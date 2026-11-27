@@ -625,6 +625,10 @@ const BACKOFF_BASE_MS = 3000;
 const MAX_FALHAS_CONSECUTIVAS = 3;
 const PAUSA_DISJUNTOR_MS = 30000; // 30 segundos
 const MAX_ACIONAMENTOS_DISJUNTOR = 3; // depois disso, reinicia a conexão
+// Recusas explícitas do servidor (ACK -1 / messageSendResult diferente de OK)
+// seguidas com a conexão ativa não são problema do contato (limite de conversas
+// novas ou falha do WhatsApp Web). Continuar tentando queima leads, então a fila pausa.
+const MAX_RECUSAS_SERVIDOR_SEGUIDAS = 3;
 
 // PREPARADO PARA USO FUTURO: caminho de um arquivo de mídia (imagem, PDF,
 // áudio) para anexar em toda mensagem enviada. Deixe null para não anexar
@@ -795,6 +799,7 @@ function carregarContatos() {
     for (const chaves of linhasNormalizadas) {
       const nome = String(chaves['nome'] || '').trim();
       const categoria = String(chaves['categoria'] || '').trim();
+      const cidade = String(chaves['cidade'] || '').trim();
       const pais = String(chaves['país'] || chaves['pais'] || 'Brasil').trim();
       const ddi = String(chaves['ddi'] || DDI_POR_PAIS[normalizarTexto(pais)] || '').trim();
       const idioma = String(chaves['idioma'] || IDIOMA_POR_PAIS[normalizarTexto(pais)] || '').trim();
@@ -807,7 +812,7 @@ function carregarContatos() {
       for (const bruto of candidatos) {
         const resultado = limparNumero(bruto, ddi);
         if (resultado.valido) {
-          contatos.push({ numero: resultado.numero, nome, categoria, pais, ddi, idioma });
+          contatos.push({ numero: resultado.numero, nome, categoria, cidade, pais, ddi, idioma });
         } else {
           invalidos.push({ nome, pais, valorOriginal: bruto, motivo: resultado.motivo });
         }
@@ -860,7 +865,13 @@ function salvarEnviosPendentes(enviosPendentes) {
 }
 
 function ehErroNoLid(erro) {
-  return String(erro?.message || erro || '').includes('No LID for user');
+  return String(erro?.message || erro || '').toLowerCase().includes('no lid for user');
+}
+
+function ehFalhaPreEnvioPorLid(erro) {
+  const texto = String(erro?.message || erro || '');
+  return ehErroNoLid(texto)
+    || /falha ao sincronizar o LID antes do envio|falha de resolução LID/i.test(texto);
 }
 
 function criarRegistroNoLidNaoRepetivel({ numero, nome = '', categoria = '', mensagem = '', erro, origem = '', anterior = {} }) {
@@ -873,10 +884,34 @@ function criarRegistroNoLidNaoRepetivel({ numero, nome = '', categoria = '', men
     erro: String(erro?.message || erro || 'No LID for user'),
     atualizadoEm: new Date().toISOString(),
     naoRepetirAutomaticamente: true,
+    confirmationTracked: false,
+    stage: 'failed',
   };
 
   if (origem) registro.origem = origem;
   return registro;
+}
+
+// Uma falha LID conhecida ocorreu antes de um modelo de mensagem/ACK existir.
+// Migra reservas antigas desse erro sem tocar em envios com evidência positiva,
+// ID de mensagem ou resultado do SDK já observado.
+function normalizarFalhasPreEnvioLid(enviosPendentes) {
+  let alteradas = 0;
+  for (const [numero, registro] of Object.entries(enviosPendentes || {})) {
+    const confirmacaoPositiva = (Number.isInteger(registro?.ack) && registro.ack >= 1)
+      || registro?.sdkResolved === true || Boolean(registro?.messageId);
+    if (registro?.naoRepetirAutomaticamente !== true
+      || !ehFalhaPreEnvioPorLid(registro.erro)
+      || confirmacaoPositiva) continue;
+    if (registro.confirmationTracked === false && registro.stage === 'failed') continue;
+    enviosPendentes[numero] = {
+      ...registro,
+      confirmationTracked: false,
+      stage: 'failed',
+    };
+    alteradas++;
+  }
+  return alteradas;
 }
 
 // Versões anteriores liberavam estas falhas para uma execução futura. Ao
@@ -889,7 +924,7 @@ function preservarFalhasNoLidDoUltimoLog() {
   for (const registro of registros) {
     const numero = String(registro?.numero || '').replace(/\D/g, '');
     const status = String(registro?.status || '');
-    const falhaNoLid = ehErroNoLid(status) || status.includes('falha de resolução LID');
+    const falhaNoLid = ehFalhaPreEnvioPorLid(status);
 
     if (!numero || !falhaNoLid || enviados.has(numero) || enviosPendentes[numero]) continue;
 
@@ -1206,9 +1241,8 @@ function enviarUmaVez(chatId, texto, midia, cliente = client, onReceipt) {
 }
 
 // Contatos novos podem existir no WhatsApp, mas ainda não ter o vínculo
-// telefone (PN) <-> identificador privado (LID) sincronizado nesta sessão.
-// A primeira tentativa falha antes do envio; sincronizamos somente nesse caso
-// e repetimos com o mesmo número e, se necessário, com o LID retornado.
+// telefone (PN) <-> identificador privado (LID) disponível nesta sessão.
+// Após No LID, só tenta novamente se a consulta retornar um par PN/LID válido.
 async function enviarComRecuperacaoNoLid(chatId, texto, midia, cliente = client, onReceipt) {
   try {
     return await enviarUmaVez(chatId, texto, midia, cliente, onReceipt);
@@ -1226,13 +1260,24 @@ async function enviarComRecuperacaoNoLid(chatId, texto, midia, cliente = client,
       throw erro;
     }
 
-    const destinos = [chatId, vinculo?.lid]
-      .filter((destino, indice, todos) => destino && todos.indexOf(destino) === indice);
+    const lid = typeof vinculo?.lid === 'string' ? vinculo.lid : '';
+    const telefoneVinculado = typeof vinculo?.pn === 'string'
+      ? vinculo.pn.split('@')[0].replace(/\D/g, '') : '';
+    const telefoneSolicitado = String(chatId).split('@')[0].replace(/\D/g, '');
+    if (!lid.endsWith('@lid') || !telefoneVinculado || telefoneVinculado !== telefoneSolicitado) {
+      const erro = new Error('O WhatsApp não retornou um vínculo LID válido para este número.');
+      erro.envioNaoRealizado = true;
+      throw erro;
+    }
+
+    // O PN já falhou por falta de LID. Repeti-lo seria redundante; tenta só
+    // o LID associado ao mesmo telefone, validado acima.
+    const destinos = [lid];
     let ultimoErro = erroInicial;
 
     for (const destino of destinos) {
       try {
-        console.log(`  [resolução LID] vínculo sincronizado; tentando enviar por ${destino}.`);
+        console.log('  [resolução LID] vínculo PN/LID validado; tentando pelo LID.');
         return await enviarUmaVez(destino, texto, midia, cliente, onReceipt);
       } catch (erro) {
         if (!ehErroNoLid(erro)) throw erro;
@@ -1393,17 +1438,19 @@ function carregarEstadoOperacional() {
     mensagensRecebidasProcessadas: carregarIdsRespostasRegistradas(),
     respostasAutomaticasEnviadasOuEmAndamento: carregarRespostasAutomaticasUnicas(),
   };
+  let pendentesAlterados = normalizarFalhasPreEnvioLid(estado.enviosPendentes) > 0;
   // Confirmações sincronizadas sobrevivem à falha do contador ou da lista de enviados.
   // Recupera o total antes de liberar a fila e nunca remove pendências incertas.
   const contadorRecuperado = diarioEnvios.recover();
   for (const [numero, pending] of Object.entries(estado.enviosPendentes)) {
-    if (pending.confirmationTracked === true && pending.messageId && Number.isInteger(pending.ack) && pending.ack >= 1 && pending.ack <= 4) {
+    if (pending.confirmationTracked === true && pending.sdkResolved === true &&
+        Number.isInteger(pending.ack) && pending.ack >= 1 && pending.ack <= 4) {
       diarioEnvios.confirm(numero, contadorRecuperado, { runId: pending.runId, receipt: pending });
       diarioEnvios.apply(contadorRecuperado);
     }
   }
   const confirmados = diarioEnvios.confirmedNumbers();
-  let enviadosAlterados = false, pendentesAlterados = false;
+  let enviadosAlterados = false;
   for (const numero of confirmados) {
     if (!estado.enviados.has(numero)) { estado.enviados.add(numero); enviadosAlterados = true; }
   }
@@ -1541,14 +1588,21 @@ adquirirTravaDeExecucao();
 process.on('exit', liberarTravaDeExecucao);
 
 const LocalAuthSeguro = require('./crm/lib/whatsapp-session-auth').preservingLocalAuth(LocalAuth);
-const authStrategy = new LocalAuthSeguro({ dataPath: caminho('.wwebjs_auth') });
+const browser = require('./crm/lib/whatsapp-browser-options').localWhatsAppBrowser(PASTA_DO_SCRIPT);
+const authStrategy = new LocalAuthSeguro({ dataPath: caminho('.wwebjs_auth'), ...browser.auth });
 
 const client = new Client({
   authStrategy, // sessão salva num caminho fixo, não depende de onde o comando foi rodado
+  // O carregamento do Web pode passar de 30 s. A inicialização geral controla
+  // o prazo por progresso e encerra antes se a página ficar parada.
+  authTimeoutMs: 120000,
   // Flags de estabilidade do Chromium por trás da lib — reduzem trava e
   // fechamento inesperado da página, que é uma causa comum das falhas
   // que forçam o retry/disjuntor acima.
-  puppeteer: require('./crm/lib/whatsapp-browser-options').whatsappBrowserOptions(),
+  puppeteer: browser.puppeteer,
+  // Deixa o Chrome instalado anunciar sua versão real; o padrão da biblioteca
+  // fixa um user-agent de Chrome 101 que pode ser recusado pelo WhatsApp Web atual.
+  userAgent: false,
 });
 
 require('./crm/lib/whatsapp-browser-lifecycle').protectBrowserLifecycle(client);
@@ -1559,10 +1613,14 @@ require('./crm/lib/whatsapp-navigation-lifecycle').protectNavigationLifecycle(cl
     if (reason === 'navigation_error') client.emit('disconnected', 'NAVIGATION_ERROR');
   },
 });
-const confirmacaoEnvios = require('./crm/lib/whatsapp-send-confirmation').createSendConfirmation(client);
 const diagnosticoEnvios = require('./crm/lib/whatsapp-send-diagnostics');
+const registrarDiagnosticoEnvio = diagnosticoEnvios.createSendDiagnostics(PASTA_DO_SCRIPT);
+const confirmacaoEnviosApi = require('./crm/lib/whatsapp-send-confirmation');
+const confirmacaoEnvios = confirmacaoEnviosApi.createSendConfirmation(client, {
+  onDiagnostic: registrarDiagnosticoEnvio,
+});
 diagnosticoEnvios.attachSendDiagnostics(client, {
-  record: diagnosticoEnvios.createSendDiagnostics(PASTA_DO_SCRIPT),
+  record: registrarDiagnosticoEnvio,
 });
 for (const [event, state] of [['ready','ready'],['qr','qr'],['authenticated','authenticating'],['auth_failure','auth_failure'],['disconnected','disconnected']]) {
   client.on(event, reason => registrarConexao(state, event === 'disconnected' ? reason : ''));
@@ -1760,7 +1818,7 @@ async function executarFilaAoFicarPronto() {
   }
 
   const { outreachScope, selectContacts } = require('./crm/lib/outreach-scope');
-  const escopo = outreachScope(CONFIGURACOES_OPERACAO.messages.targetCountry);
+  const escopo = outreachScope(CONFIGURACOES_OPERACAO.messages.targetCountry,CONFIGURACOES_OPERACAO.messages);
   const contatos = selectContacts(removerDuplicados(carregarContatos()), escopo);
   console.log(`Destino dos envios: ${escopo.label}.`);
   console.log(`Encontrados ${contatos.length} contatos únicos em ${ARQUIVO_CONTATOS}.\n`);
@@ -1775,6 +1833,7 @@ async function executarFilaAoFicarPronto() {
   logResultadosAtual=log;cursorResultados=0;
   let falhasConsecutivas = 0;
   let acionamentosDisjuntor = 0;
+  let recusasServidorSeguidas = 0;
   let reiniciarAposErroDeConexao = false;
   let limiteDiarioAtingido = false;
   preservarFalhasNoLidDoUltimoLog();
@@ -1891,9 +1950,9 @@ async function executarFilaAoFicarPronto() {
       envioFoiIniciado = true;
 
       const mensagemConfirmada = await enviarComRecuperacaoNoLid(chatId, texto, midia, client, receipt => {
-        // Keep the stable ID even after a timeout/disconnect. Never resend it.
+        // Persist SDK metadata immediately; the confirmation gate still requires positive server ACK.
         if (!enviosPendentes[numero]) return;
-        enviosPendentes[numero] = { ...enviosPendentes[numero], ...receipt };
+        enviosPendentes[numero] = { ...enviosPendentes[numero], ...receipt, sdkResolved: true };
         salvarEnviosPendentes(enviosPendentes);
       });
       const confirmacao = confirmacaoEnvios.receipt(mensagemConfirmada);
@@ -1903,6 +1962,7 @@ async function executarFilaAoFicarPronto() {
       diarioEnvios.confirm(numero, contadorDiario, { runId: andamentoExecucaoEnvios.id, receipt: confirmacao });
       void pontePloa.event({
         contact: numero, direction: 'note', actor: 'script', kind: 'copy',
+        messageId: confirmacao.messageId, confirmation: { messageId: confirmacao.messageId, ack: confirmacao.ack },
         copyId: contato.ploaCopyId, copyPreview: contato.ploaCopyPreview,
         country: contato.pais || '', category: contato.categoria || '',
         text: 'Primeiro contato enviado. Variação registrada para acompanhamento.',
@@ -1922,6 +1982,7 @@ async function executarFilaAoFicarPronto() {
       registrarEnvioNoLead(numero, nome, contato);
       falhasConsecutivas = 0; // sucesso zera o contador do disjuntor
       acionamentosDisjuntor = 0;
+      recusasServidorSeguidas = 0;
       if (encerrarSeAtingiuLimite()) break;
 
     } catch (erro) {
@@ -1966,24 +2027,55 @@ async function executarFilaAoFicarPronto() {
       }
 
       if (envioFoiIniciado) {
+        const codigoResultadoSdk = confirmacaoEnviosApi.sendResultCodeOf(erro);
         enviosPendentes[numero] = {
           ...enviosPendentes[numero],
+          ...(codigoResultadoSdk ? { stage: 'failed', sdkSendResultCode: codigoResultadoSdk } : {}),
           erro: mensagemErro,
           atualizadoEm: new Date().toISOString(),
         };
         salvarEnviosPendentes(enviosPendentes);
-        console.error(`[${indice + 1}/${contatos.length}] O resultado do envio para ${numero} ficou incerto. Ele não será reenviado automaticamente para evitar duplicidade:`, mensagemErro);
+        const ackNegativo = enviosPendentes[numero]?.ack === -1 || enviosPendentes[numero]?.stage === 'failed';
+        const motivoFalhaExplícita = codigoResultadoSdk
+          ? `messageSendResult=${codigoResultadoSdk}`
+          : 'ACK_ERROR';
+        console.error(ackNegativo
+          ? `[${indice + 1}/${contatos.length}] Falha explícita no envio para ${numero} (${motivoFalhaExplícita}). Não conta como envio confirmado e não será repetida automaticamente:`
+          : `[${indice + 1}/${contatos.length}] O resultado do envio para ${numero} ficou incerto. Ele não será reenviado automaticamente para evitar duplicidade:`, mensagemErro);
         log.push({
           numero,
           nome,
           messageId: enviosPendentes[numero]?.messageId || '',
-          status: `envio pendente de confirmação (não será reenviado automaticamente): ${mensagemErro}`,
+          status: ackNegativo
+            ? `falha explícita no envio (${motivoFalhaExplícita}; não conta como envio confirmado e não será repetida automaticamente): ${mensagemErro}`
+            : `envio sem confirmação (pulado nesta execução e sem reenvio automático): ${mensagemErro}`,
         });
-        // Stop instead of approaching more contacts while a send is uncertain.
         salvarJsonAtomico('log_envios.json', log);
-        atualizarAndamentoEnvios({ status: 'aguardando_confirmacao', proximoEnvioEm: null, erro: 'Há um envio sem confirmação. Confira o WhatsApp antes de continuar.' });
-        if (ATENDIMENTO_CONTINUO_PLOA) concluirCampanhaPloa('error', 'Envio sem confirmação do servidor. A fila foi interrompida sem reenviar.');
-        return;
+        let whatsappSegueConectado = false;
+        try { whatsappSegueConectado = await client.getState() === 'CONNECTED'; } catch {}
+        if (!whatsappSegueConectado) {
+          atualizarAndamentoEnvios({ status: 'aguardando_confirmacao', proximoEnvioEm: null, erro: 'WhatsApp desconectado após um envio sem confirmação. Reconecte antes de continuar.' });
+          if (ATENDIMENTO_CONTINUO_PLOA) concluirCampanhaPloa('error', 'WhatsApp desconectado após envio sem confirmação. A fila foi pausada.');
+          return;
+        }
+        recusasServidorSeguidas = ackNegativo ? recusasServidorSeguidas + 1 : 0;
+        if (recusasServidorSeguidas >= MAX_RECUSAS_SERVIDOR_SEGUIDAS) {
+          const aviso = `O WhatsApp recusou ${recusasServidorSeguidas} envios seguidos com a conexão ativa. Pode ser limite temporário do WhatsApp para iniciar conversas novas ou falha técnica do WhatsApp Web; não é problema dos contatos. A fila foi pausada para não queimar leads. Aguarde algumas horas ou teste um envio manual antes de retomar.`;
+          console.error(`\n⛔ ${aviso}\n`);
+          atualizarAndamentoEnvios({ status: 'pausada_recusas_servidor', contatoAtual: '', proximoEnvioEm: null, erro: aviso });
+          salvarJsonAtomico('log_envios.json', log);
+          if (ATENDIMENTO_CONTINUO_PLOA) concluirCampanhaPloa('error', aviso);
+          return;
+        }
+        console.warn(ackNegativo
+          ? `[${indice + 1}/${contatos.length}] Falha explícita de envio para ${numero}; contato marcado para não repetir. WhatsApp continua conectado; avançando para o próximo contato.`
+          : `[${indice + 1}/${contatos.length}] Envio sem confirmação para ${numero}; contato reservado e não será repetido. WhatsApp continua conectado; avançando para o próximo contato.`);
+        atualizarAndamentoEnvios({ status: 'em_execucao', contatoAtual: '', proximoEnvioEm: null, erro: '' });
+        if (encerrarSeAtingiuLimite()) break;
+        falhasConsecutivas = 0;
+        acionamentosDisjuntor = 0;
+        await delayAleatorio();
+        continue;
       }
 
       // "No LID for user" é uma falha de identificação deste contato no
@@ -2144,14 +2236,14 @@ client.on('disconnected', (motivo) => {
   respostasAutomaticasLiberadas = false;
   timestampMinimoParaRespostaAutomatica = Number.POSITIVE_INFINITY;
   console.log(`\n❌ WhatsApp Web desconectou (motivo: ${motivo}).`);
-  if (String(motivo).toUpperCase() === 'LOGOUT') {
+  if (require('./crm/lib/whatsapp-recovery-policy').requiresPairing(motivo)) {
+    avisarPloa('ploa-whatsapp-state',{connection:'auth_failure',reason:String(motivo).toUpperCase()});
     filaSuspensaPorLogout = true;
     if (ATENDIMENTO_CONTINUO_PLOA) concluirCampanhaPloa('stopped', 'A sessão do WhatsApp foi encerrada. Conecte novamente antes de iniciar outra fila.');
-    atualizarAndamentoEnvios({ status: 'reconectando' });
+    atualizarAndamentoEnvios({ status: 'erro_autenticacao' });
     console.log('Sessão encerrada pelo WhatsApp. A fila foi interrompida; os arquivos locais serão preservados.');
-    setTimeout(() => {
-      void reiniciarWhatsAppAposErroDeConexao().catch(erro => console.error('Falha ao recuperar a conexão:', erro.message));
-    }, 0);
+    // A revoked session is not a transient network failure. Never loop pairing.
+    if(ATENDIMENTO_CONTINUO_PLOA)setTimeout(()=>process.emit('message',{type:'ploa-attendance-stop'}),100);
     return;
   }
   if(ATENDIMENTO_CONTINUO_PLOA&&execucaoDeEnvioAtivaId===null){
@@ -2207,6 +2299,9 @@ async function inicializarWhatsApp() {
         await require('./crm/lib/whatsapp-startup').initializeWithDeadline(client);
         return;
       } catch (erro) {
+        if (erro?.whatsappStartupSnapshot) {
+          console.error('Diagnóstico da página na falha de inicialização:', JSON.stringify(erro.whatsappStartupSnapshot));
+        }
         const contextoDestruido = String(erro?.message || erro)
           .includes('Execution context was destroyed');
 
@@ -2270,6 +2365,10 @@ async function reiniciarWhatsAppAposErroDeConexao() {
 
 registrarConexao('starting');
 inicializarWhatsApp().catch(async (erro) => {
+  if (erro?.code === 'PLOA_WHATSAPP_WEB_MODULE_MISSING') {
+    console.error('O WhatsApp Web atual não expôs o módulo de conexão esperado pela biblioteca. A sessão foi preservada; as tentativas automáticas serão pausadas.');
+    avisarPloa('ploa-whatsapp-reconnect-paused', { reason: 'web_module_missing' });
+  }
   console.error('Falha ao inicializar o WhatsApp Web:', erro);
   try {
     await client.destroy();

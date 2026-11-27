@@ -55,6 +55,8 @@ Este repositório contém código, testes, ativos visuais e exemplos de configur
 
 ## Estado de desenvolvimento
 
-Fonte publicada com whatsapp-web.js fixado em **1.34.7** e compatibilidade do ciclo de navegação ajustada. O retorno de versão não comprova resolução dos logouts ou de restrições do WhatsApp. Há pendências conhecidas de tratamento de URLs HTTP inválidas e conciliação do status histórico do Dashboard. O catálogo de anúncios depende de acesso à API da Meta.
+A whatsapp-web.js está fixada no commit `38eb45b` do repositório oficial (correção da inicialização com o WhatsApp Web atual, ainda não publicada no npm como 1.34.9). Os ajustes locais do Ploa são reaplicados por `crm/tools/patch-whatsapp-*.js`. A fila de envios pausa após três recusas seguidas do servidor. O catálogo de anúncios depende de acesso à API da Meta.
 
-Este envio versiona a fonte; não publica o painel na internet, não cria um instalador e não inicia scripts comerciais.
+## Instalador Windows
+
+O workflow `.github/workflows/windows-installer.yml` gera o instalador em uma máquina Windows do GitHub Actions (execução manual em Actions, informando a versão). O arquivo sai como artefato da execução, com SHA-256. O instalador não tem assinatura digital; no Windows com Controle Inteligente de Aplicativos ligado ele será bloqueado.

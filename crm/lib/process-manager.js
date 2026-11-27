@@ -2,6 +2,7 @@
 const { spawn: spawnProcess } = require('node:child_process');
 const { StringDecoder } = require('node:string_decoder');
 const {createPairingControl}=require('./whatsapp-pairing');
+const {requiresPairing}=require('./whatsapp-recovery-policy');
 
 function createProcessManager({ workspace, PORT, PROJECT_ROOT, codeRoot=PROJECT_ROOT, getOperationsSnapshot,
   process = global.process, spawn = spawnProcess, setTimeout = global.setTimeout, clearTimeout = global.clearTimeout }) {
@@ -54,6 +55,7 @@ function startOutreach(){
   if(activeProcessStatuses.has(state.status))throw processError('Os disparos já estão em execução.',409);
   clearTimeout(attendanceRetry);attendanceRetry=null;
   let agent=scriptProcesses.get('whatsapp');
+  if(agent.authFailure||agent.connection==='auth_failure')throw processError('Reconecte o WhatsApp manualmente antes de iniciar outra fila.',409);
   if(!activeProcessStatuses.has(agent.status))startManagedScript('whatsapp');
   agent=scriptProcesses.get('whatsapp');
   if(!agent.child?.connected)throw processError('O atendimento do WhatsApp ainda está iniciando. Tente novamente em instantes.',409);
@@ -76,6 +78,7 @@ function createScriptProcessState(id) {
     exitCode: null,
     lastError: '',
     stopRequested: false,
+    reconnectPaused: false,
     searchPartial: false,
     logs: [],
     child: null,
@@ -168,7 +171,7 @@ function startManagedScript(id) {
   state.fragments = { stdout: '', stderr: '' };
   state.decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
   if(id!=='whatsapp')workspace.control(id, 'resume');
-  else {clearTimeout(attendanceRetry);attendanceRetry=null;pairing.clear();state.connection='starting';}
+  else {clearTimeout(attendanceRetry);attendanceRetry=null;pairing.clear();state.connection='starting';state.authFailure=false;state.reconnectPaused=false;}
   appendProcessLog(state, 'system', `Iniciando ${definition.label} no diretório do projeto.`);
 
   let child;
@@ -209,7 +212,18 @@ function startManagedScript(id) {
   if(id==='whatsapp')child.on('message',message=>{
     if(state.generation!==generation)return;
     pairing.receive(message);
+    if(message?.type==='ploa-whatsapp-reconnect-paused'&&message.reason==='web_module_missing'){
+      state.reconnectPaused=true;clearTimeout(attendanceRetry);attendanceRetry=null;
+      appendProcessLog(state,'system','Reconexão automática pausada: a biblioteca não encontrou o módulo de conexão do WhatsApp Web. A sessão foi preservada; tente novamente após atualização compatível ou manualmente.');
+      return;
+    }
     if(message?.type==='ploa-whatsapp-state'){
+      if(message.connection==='auth_failure'||requiresPairing(message.reason)){
+        state.authFailure=true;state.connection='auth_failure';clearTimeout(attendanceRetry);attendanceRetry=null;
+        state.lastError='A sessão precisa de nova autenticação. A reconexão automática foi suspensa.';
+        finishOutreach('stopped',state.lastError);notifyAttendancePower();return;
+      }
+      if(state.authFailure)return;
       if(message.connection==='authenticating'&&state.connection==='ready')return;
       state.connection=['ready','qr','authenticating','reconnecting','auth_failure'].includes(message.connection)?message.connection:'starting';
       if(['ready','reconnecting','auth_failure'].includes(state.connection))pairing.clear();
@@ -248,16 +262,18 @@ function startManagedScript(id) {
     state.exitCode = Number.isInteger(code) ? code : null;
     if(id==='whatsapp'){
       pairing.clear();
-      state.connection='disconnected';
+      state.connection=state.authFailure?'auth_failure':'disconnected';
       finishOutreach(state.stopRequested?'stopped':'error','A conexão do WhatsApp foi encerrada. A fila não será reiniciada automaticamente.');
       notifyAttendancePower();
-      if(!state.stopRequested&&!shuttingDown&&attendanceWanted()){
+      if(!state.stopRequested&&!state.authFailure&&!state.reconnectPaused&&!shuttingDown&&attendanceWanted()){
         const delay=Math.min(120000,10000*2**Math.min(attendanceFailures++,4));
         attendanceRetry=setTimeout(()=>{attendanceRetry=null;if(!shuttingDown&&attendanceWanted())try{startManagedScript('whatsapp');}catch(error){appendProcessLog(state,'stderr',error.message);}},delay);
         attendanceRetry.unref?.();
       }
     }
-    if (state.stopRequested) {
+    if(state.authFailure){
+      state.status='error';appendProcessLog(state,'system',state.lastError);
+    }else if (state.stopRequested) {
       state.status = 'stopped';
       appendProcessLog(state, 'system', 'Execução encerrada pelo painel. O próximo início usará o progresso salvo pelo script.');
     } else if (id === 'search' && code === 2 && state.searchPartial && !state.lastError) {

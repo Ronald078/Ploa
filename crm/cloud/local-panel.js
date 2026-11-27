@@ -3,7 +3,7 @@ const http=require('node:http');
 const {CloudError}=require('./errors');
 const {UUID}=require('../lib/account-data');
 const setup=require('../lib/account-setup');
-const VIEWS={dashboard:'dashboard',funnel:'funnel',leads:'leads',search:'search',messages:'messages',ai:'ai',copies:'copies'};
+const VIEWS={dashboard:'dashboard',funnel:'funnel',leads:'leads',search:'search',messages:'messages',ai:'ai',copies:'copies',agenda:'leads'};
 function modulesFor(pathname,method){
  if(pathname.startsWith('/api/internal/'))throw new CloudError(403,'internal','Esta rota pertence ao agente local.');
  if(/^\/api\/processes\/(messages|search)(?:\/|$)/.test(pathname))return[pathname.split('/')[3]];
@@ -21,7 +21,7 @@ function modulesFor(pathname,method){
  throw new CloudError(404,'route','Página não encontrada.');
 }
 function isPanelPath(pathname){if(pathname==='/assets/ploa-logo-transparent.png')return false;return pathname==='/painel'||pathname.startsWith('/app-next/')||pathname==='/operacao'||pathname.startsWith('/api/')&&!pathname.startsWith('/api/cloud/')||/^\/(?:styles(?:\/|\.css$)|modules\/|workspace\/|assets\/|ploa-[a-z-]+\.(?:css|js)$|app\.js$|creative-[a-z-]+\.(?:css|js)$|mobile-access\.js$|acesso-celular$)/.test(pathname);}
-function createLocalPanel({gateway,accessControl,accounts,cookie,setCookie,readBody,runtimes,registry,origin,resolveScope}){
+function createLocalPanel({gateway,accessControl,accounts,cookie,setCookie,readBody,runtimes,registry,origin,resolveScope,streamCheckMs=5000}){
  const selectionCookie=new URL(origin).protocol==='https:'?'__Host-ploa_workspace':'ploa_active_workspace';
  const pendingScopes=new Map();
  async function checkedScope(req,id){
@@ -89,16 +89,28 @@ function createLocalPanel({gateway,accessControl,accounts,cookie,setCookie,readB
   const data=registry.resolve(session.identity,workspace);
   const runtime=await runtimes.get(data,{...context,cookie:req.headers.cookie||''});
   await new Promise((resolve,reject)=>{
+   let streamTimer,checking=false;
+   const streamModule=url.pathname.match(/^\/api\/processes\/(messages|search)\/events$/)?.[1];
+   const clearStream=()=>clearInterval(streamTimer);
    const upstream=http.request({hostname:'127.0.0.1',port:runtime.port,path:url.pathname+url.search,method:req.method,
     headers:{host:'127.0.0.1:'+runtime.port,origin:'http://127.0.0.1:'+runtime.port,accept:req.headers.accept||'*/*',
      ...(req.headers['content-type']?{'content-type':req.headers['content-type']}:{}),...(req.headers['content-length']?{'content-length':req.headers['content-length']}:{}),
      'x-ploa-local-token':runtime.token,'x-ploa-account-modules':JSON.stringify(access.modules)}},incoming=>{
       for(const [name,value]of Object.entries(incoming.headers))if(!['set-cookie','connection','transfer-encoding'].includes(name)&&value!==undefined)res.setHeader(name,value);
-      res.writeHead(incoming.statusCode);incoming.pipe(res);incoming.once('end',resolve);incoming.once('error',reject);
+      res.writeHead(incoming.statusCode);incoming.pipe(res);incoming.once('end',()=>{clearStream();resolve();});incoming.once('error',error=>{clearStream();reject(error);});
+      if(streamModule&&incoming.statusCode===200){
+       streamTimer=setInterval(async()=>{
+        if(checking)return;checking=true;
+        try{const verified=await scope(req,workspace.id,{fresh:true});if(verified.session.identity.id!==session.identity.id||!verified.access.modules[streamModule])throw Error('revoked');}
+        catch{res.end();upstream.destroy();clearStream();resolve();}
+        finally{checking=false;}
+       },streamCheckMs);streamTimer.unref?.();
+      }
     });
    upstream.setTimeout(120000,()=>upstream.destroy(new Error('Local panel timeout')));
-   upstream.once('error',()=>reject(new CloudError(503,'panel_unavailable','O painel desta empresa está iniciando ou foi encerrado. Tente novamente.')));
-   req.once('aborted',()=>upstream.destroy());req.pipe(upstream);
+   upstream.once('error',()=>{clearStream();reject(new CloudError(503,'panel_unavailable','O painel desta empresa está iniciando ou foi encerrado. Tente novamente.'));});
+   req.once('aborted',()=>upstream.destroy());
+   res.once('close',()=>{clearStream();upstream.destroy();resolve();});req.pipe(upstream);
   });
   return true;
  }

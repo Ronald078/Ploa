@@ -5,6 +5,7 @@ const {randomUUID}=require('node:crypto');
 const {countSheet}=require('./sheet-count');
 const {readSmallJson}=require('./json-files');
 const {confirmedPayments}=require('./commercial-records');
+const {operational,validAt,financialTotals}=require('./commercial-evidence');
 const ZONE='America/Sao_Paulo';
 const clock=new Intl.DateTimeFormat('en-CA',{timeZone:ZONE,year:'numeric',month:'2-digit',day:'2-digit'});
 const dayKey=value=>{if(value==null||value==='')return null;const date=new Date(value);if(!Number.isFinite(date.getTime()))return null;
@@ -22,26 +23,34 @@ function financialWindows(records,leads,now=Date.now()){
     const period=periodWindow(days,now);result[days]={period,currencies:{}};
     for(const currency of ['BRL','EUR','USD']){
       let received=0;const customers=new Set();
-      for(const [contact,record]of Object.entries(records||{}))for(const payment of confirmedPayments(record)){
+      const allowed=new Set(leads.filter(lead=>!lead.vinculo_pendente&&operational(lead)).map(lead=>lead.id));
+      for(const [contact,record]of Object.entries(records||{}))if(operational(record)&&allowed.has(contact))for(const payment of confirmedPayments(record).filter(operational)){
         const day=dayKey(payment.at);
-        if(payment.confirmed===true&&payment.currency===currency&&day&&day<=period.end&&(!period.start||day>=period.start)&&Number(payment.amount)>0){received+=Number(payment.amount);customers.add(contact);}
+        if(payment.confirmed===true&&payment.currency===currency&&validAt(payment.at,now)&&day&&day<=period.end&&(!period.start||day>=period.start)&&Number(payment.amount)>0){received+=Number(payment.amount);customers.add(contact);}
       }
-      const matching=leads.filter(lead=>lead.moeda===currency&&!lead.vinculo_pendente);
+      const matching=leads.filter(lead=>lead.moeda===currency&&!lead.vinculo_pendente&&operational(lead));
+      const totals=Object.entries(records||{}).filter(([contact,record])=>allowed.has(contact)&&operational(record)).map(([,record])=>financialTotals(record,currency,now));
       result[days].currencies[currency]={received:round(received),customersWithPayment:customers.size,averageReceived:round(customers.size?received/customers.size:0),
         pipelineNow:round(matching.filter(lead=>['qualificado','proposta','negociacao'].includes(lead.status)).reduce((sum,lead)=>sum+Number(lead.valor_estimado||0),0)),
-        contractedHistory:round(matching.reduce((sum,lead)=>sum+Number(lead.valor_contratado||0),0)),outstandingNow:round(matching.reduce((sum,lead)=>sum+Number(lead.valor_a_receber||0),0))};
+        contractedHistory:round(totals.reduce((sum,row)=>sum+row.contracted,0)),outstandingNow:round(totals.reduce((sum,row)=>sum+row.receivable,0))};
     }
   }
   return result;
 }
 function responseMetric(leads,now=Date.now()){
-  const linked=leads.filter(lead=>!lead.vinculo_pendente);
-  const numerator=linked.filter(lead=>lead.respostas_recebidas>0).length;
-  const automaticCount=linked.filter(lead=>lead.respostas_recebidas>0&&lead.status==='automatico').length;
-  const withoutText=linked.filter(lead=>lead.respostas_recebidas>0&&lead.status!=='automatico'&&!String(lead.ultima_mensagem||'').trim()).length;
-  const dates=linked.map(lead=>lead.primeiro_contato).filter(value=>Number.isFinite(Date.parse(value))).sort();
-  return{value:linked.length?Math.round(numerator/linked.length*1000)/10:0,numerator,denominator:linked.length,unit:'contatos acompanhados',
-    automaticCount,withoutText,scope:'Respostas registradas no histórico, incluindo atendimentos automáticos',source:'Histórico de conversas e contatos vinculados',from:dates[0]||null,to:new Date(now).toISOString(),updatedAt:new Date(now).toISOString()};
+  const linked=leads.filter(lead=>!lead.vinculo_pendente&&operational(lead));
+  const approached=linked.filter(lead=>lead.evidencias_comerciais?.firstContact);
+  const numerator=approached.filter(lead=>(lead.respostas_humanas_em||[]).some(at=>validAt(at,now)&&Date.parse(at)>=Date.parse(lead.evidencias_comerciais.firstContact.at))).length;
+  const automaticCount=linked.filter(lead=>lead.resposta_tipo==='automatic').length;
+  const withoutText=linked.filter(lead=>lead.respostas_recebidas>0&&!String(lead.ultima_mensagem||'').trim()).length;
+  const unknownCount=linked.filter(lead=>lead.resposta_tipo==='unknown').length;
+  const dates=approached.map(lead=>lead.evidencias_comerciais.firstContact.at).sort();
+  return{value:approached.length?Math.round(numerator/approached.length*1000)/10:null,numerator,denominator:approached.length,unit:'contatos com abordagem confirmada',
+    automaticCount,withoutText,unknownCount,scope:'Respostas humanas identificadas após uma abordagem confirmada; exclui bots, testes e histórico não verificado',source:'Eventos de conversa e confirmações de envio',from:dates[0]||null,to:new Date(now).toISOString(),updatedAt:new Date(now).toISOString()};
+}
+function linkageMetric(leads){
+ const eligible=leads.filter(operational),numerator=eligible.filter(lead=>!lead.vinculo_pendente).length;
+ return{value:eligible.length?Math.round(numerator/eligible.length*1000)/10:null,numerator,denominator:eligible.length,label:'Vinculados',scope:'Contatos acompanhados associados a um telefone. Não mede resposta, entrega ou conversão.'};
 }
 function createSheetMetrics(root,{readWorkbook=countSheet,retryDelayMs=30000}={}){
   const file=path.join(root,'contatos.xlsx'),sidecar=file+'.metrics.json';
@@ -82,4 +91,4 @@ function createSheetMetrics(root,{readWorkbook=countSheet,retryDelayMs=30000}={}
   read.close=()=>controller.abort();
   return read;
 }
-module.exports={dayKey,periodWindow,financialWindows,responseMetric,createSheetMetrics};
+module.exports={dayKey,periodWindow,financialWindows,responseMetric,linkageMetric,createSheetMetrics};

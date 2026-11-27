@@ -23,15 +23,14 @@ function protectNavigationLifecycle(client, { report = () => {} } = {}) {
     invalidate(); disposed = false;
     if (!legacyRegistration) return initialize();
     // 1.34.7 registers an unguarded inline listener only after inject(). Install
-    // our owner-scoped listener before goto(), then suppress that one SDK
-    // registration during initialize. Never patch Puppeteer globally.
+    // the owner-scoped listener after initialize. The first goto/inject is
+    // already handled by the SDK and its modules may still be loading.
     const auth = client.authStrategy, after = auth.afterBrowserInitialized;
     let restorePage, patchedPage;
     auth.afterBrowserInitialized = async function (...args) {
       await after.apply(this, args);
       const page = client.pupPage;
       if (!page || disposed) return;
-      client._registerFramenavigatedHandler();
       if (page === patchedPage) return;
       restorePage?.();
       patchedPage = page;
@@ -43,7 +42,12 @@ function protectNavigationLifecycle(client, { report = () => {} } = {}) {
       page.on = temporaryOn;
       restorePage = () => { if (page.on === temporaryOn) page.on = on; };
     };
-    try { return await initialize(); }
+    try {
+      const result = await initialize();
+      restorePage?.();
+      if (!disposed && client.pupPage === patchedPage) client._registerFramenavigatedHandler();
+      return result;
+    }
     catch (error) { invalidate(); throw error; }
     finally {
       auth.afterBrowserInitialized = after;

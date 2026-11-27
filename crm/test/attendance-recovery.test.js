@@ -30,6 +30,16 @@ function fixture(t) {
   return { manager, workspace, children, timers, start, retry };
 }
 
+test('logout, conflito e falha de autenticação suspendem retomada automática sem iniciar fila',t=>{
+ for(const reason of ['LOGOUT','CONFLICT','UNPAIRED','UNPAIRED_IDLE','AUTH_FAILURE']){
+  const f=fixture(t),child=f.start();child.emit('message',{type:'ploa-whatsapp-state',connection:'auth_failure',reason});child.emit('close',0,null);
+  assert.equal(f.retry(),undefined);assert.equal(f.manager.getProcessesSnapshot().whatsapp.connection,'auth_failure');assert.equal(f.children.length,1);
+  child.emit('message',{type:'ploa-whatsapp-state',connection:'ready'});assert.equal(f.manager.getProcessesSnapshot().whatsapp.connection,'auth_failure');
+  assert.throws(()=>f.manager.startManagedScript('messages'),/manualmente/);assert.equal(f.children.length,1);
+  const restarted=f.start();assert.equal(f.manager.getProcessesSnapshot().whatsapp.connection,'starting');assert.ok(restarted);
+ }
+});
+
 test('API: encerrar durante a espera cancela a retomada sem exigir processo ativo', async t => {
   const f = fixture(t), child = f.start();
   child.emit('close', 1, null);

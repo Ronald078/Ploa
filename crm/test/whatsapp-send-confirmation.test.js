@@ -2,12 +2,15 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs'), path = require('node:path');
-const { createSendConfirmation, pendingReservations } = require('../lib/whatsapp-send-confirmation');
+const { createSendConfirmation, pendingReservations, sendResultCodeOf, DEFAULT_SEND_CONFIRMATION_TIMEOUT_MS } = require('../lib/whatsapp-send-confirmation');
 const { createDailySendLedger } = require('../lib/daily-send-ledger');
 const { temporaryRoot } = require('./fixture-helpers');
 const { summarizeOutreachResults } = require('../lib/outreach-results');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const message = (ack = 0) => ({ id: { _serialized: 'true_fixture@c.us_message' }, ack });
+test('prazo padrão para confirmação do ACK é 90 segundos', () => {
+  assert.equal(DEFAULT_SEND_CONFIRMATION_TIMEOUT_MS, 90_000);
+});
 function fixture(t, timeoutMs = 100) {
   const client = new EventEmitter(), gate = createSendConfirmation(client, { timeoutMs });
   t.after(() => gate.close()); return { client, gate };
@@ -45,6 +48,19 @@ test('queda durante envio interrompe a espera e não fabrica confirmação', asy
   await tick(); client.emit('disconnected', 'LOGOUT'); await rejected;
   assert.equal(updates.at(-1).ack, 0);
 });
+test('resultado explícito não OK da biblioteca é classificado como falha do SDK', async t => {
+  const reports = [], client = new EventEmitter(), gate = createSendConfirmation(client, {
+    timeoutMs: 100, onDiagnostic: item => reports.push(item),
+  });
+  t.after(() => gate.close());
+  const failure = Error('Evaluation failed: Error: Message was not sent: ERROR_UNKNOWN');
+  assert.equal(sendResultCodeOf(failure), 'ERROR_UNKNOWN');
+  assert.equal(sendResultCodeOf(Error('Falha de rede sem status')), null);
+  await assert.rejects(gate.send(() => Promise.reject(failure)), error => error === failure);
+  const record = reports.find(item => item.phase === 'confirmation_failed');
+  assert.equal(record.cause, 'send_result_rejected');
+  assert.equal(record.valueCode, 'ERROR_UNKNOWN');
+});
 test('SDK sem ID e ACK negativo nunca resultam em sucesso; erro anterior ao envio é preservado', async t => {
   const { client, gate } = fixture(t);
   await assert.rejects(gate.send(async () => ({})), { code: 'PLOA_SEND_UNCONFIRMED' });
@@ -75,6 +91,13 @@ test('registro diário recebe ID/ACK do servidor uma vez; rejeita ACK pendente',
 });
 test('pendentes incertos aparecem para conferir e reservam a cota sem contar como enviados', () => {
   assert.deepEqual(summarizeOutreachResults([{ numero: '1', status: 'envio pendente de confirmação (não reenviado automaticamente)' }]), { sent: 0, skipped: 0, failed: 0, uncertain: 1 });
-  const items = { '1': { confirmationTracked: true, attemptDay: '2026-11-18' }, '2': { confirmationTracked: true, attemptDay: '2026-11-18' }, '3': { confirmationTracked: true, attemptDay: '2026-11-17' }, '4': {} };
+  const items = {
+    '1': { confirmationTracked: true, attemptDay: '2026-11-18' },
+    '2': { confirmationTracked: true, attemptDay: '2026-11-18' },
+    '3': { confirmationTracked: true, attemptDay: '2026-11-17' },
+    '4': {},
+    '5': { confirmationTracked: true, attemptDay: '2026-11-18', ack: -1, stage: 'failed' },
+    '6': { confirmationTracked: true, attemptDay: '2026-11-18', stage: 'failed', sdkSendResultCode: 'ERROR_UNKNOWN' },
+  };
   assert.equal(pendingReservations(items, '2026-11-18', id => id === '2'), 1);
 });

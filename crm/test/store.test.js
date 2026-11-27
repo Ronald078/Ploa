@@ -117,7 +117,9 @@ test('une identificador LID ao número de telefone quando há mapeamento', async
   assert.equal(dashboard.resumo.total, 2);
   assert.equal(merged.nome, 'Padaria Horizonte');
   assert.equal(merged.respostas_recebidas, 1);
-  assert.equal(merged.status, 'qualificado');
+  assert.equal(merged.status, 'respondeu');
+  assert.equal(merged.classificacao_sugestao,'qualificado');
+  assert.equal(merged.classificacao_revisao,true);
 });
 
 test('separa conversa LID não resolvida das métricas de leads', async (context) => {

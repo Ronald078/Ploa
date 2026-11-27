@@ -36,6 +36,8 @@ async function verifyAccountsOrigin(origin,{fetch:fetcher=fetch}={}){
 }
 async function prepareDesktop({destination,version=VERSION,accountsOrigin,pythonRoot,verify=true,fetch:fetcher=fetch}={}){
  version=releaseVersion(version);
+ await require('./patch-whatsapp-send-result').applyPatch(ROOT);
+ await require('./patch-whatsapp-inject-polling').applyPatch(ROOT);
  const output=path.resolve(destination||path.join(ROOT,'output','desktop-distribution',version+'-'+Date.now()));if(!output.startsWith(path.join(ROOT,'output')+path.sep))throw Error('Prepare a distribuição somente dentro de output.');
  const origin=verify?await verifyAccountsOrigin(accountsOrigin,{fetch:fetcher}):accountOrigin(accountsOrigin);
  if(!path.isAbsolute(pythonRoot||''))throw Error('Informe o Python portátil de compilação.');
