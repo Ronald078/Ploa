@@ -9,7 +9,7 @@ function releaseVersion(value=VERSION){
 }
 const banned=new Set(['.env','.credentials','.ploa-local','.wwebjs_auth','.wwebjs_cache','backups','leads.json','contatos.xlsx','ploa_workspace.json','owner-binding.json','credenciais-ia.dpapi.json']);
 async function copyTree(source,target,{skipModules=false}={}){
- const info=await fs.lstat(source);if(info.isSymbolicLink())throw Error('O pacote não aceita links simbólicos.');
+ const info=await fs.lstat(source);if(info.isSymbolicLink())throw Error('O pacote não aceita links simbólicos: '+source);
  const name=path.basename(source);if(banned.has(name)||name.startsWith('.env.')||name==='__pycache__'||name.endsWith('.pyc')||skipModules&&name==='node_modules')return;
  if(info.isDirectory()){await fs.mkdir(target,{recursive:true});for(const child of await fs.readdir(source))await copyTree(path.join(source,child),path.join(target,child),{skipModules});}
  else{await fs.mkdir(path.dirname(target),{recursive:true});await fs.copyFile(source,target);}
