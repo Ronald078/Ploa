@@ -60,12 +60,20 @@ jobs:
         shell: pwsh
         run: |
           $stage = Join-Path $PWD "output/desktop-distribution/$env:VERSION"
-          node crm/tools/prepare-desktop.js $env:ACCOUNTS_ORIGIN $env:pythonLocation $stage $env:VERSION
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          node crm/tools/check-desktop-stage.js $stage
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          function Invoke-Etapa([string]$titulo, [string[]]$argumentos) {
+            $saida = & node @argumentos 2>&1 | ForEach-Object { "$_" }
+            $saida | Write-Output
+            if ($LASTEXITCODE -ne 0) {
+              $resumo = (($saida | Select-Object -Last 12) -join ' | ') -replace '[\r\n]+', ' '
+              Write-Output "::error title=$titulo::$resumo"
+              exit 1
+            }
+          }
+          Write-Output "Python em: $env:pythonLocation"
+          Invoke-Etapa 'Preparar e gerar instalador' @('crm/tools/prepare-desktop.js', $env:ACCOUNTS_ORIGIN, $env:pythonLocation, $stage, $env:VERSION)
+          Invoke-Etapa 'Conferir pacote' @('crm/tools/check-desktop-stage.js', $stage)
           $exe = Get-ChildItem "$stage/installer" -Filter *.exe | Select-Object -First 1
-          if (-not $exe -or $exe.Length -lt 50MB) { throw 'Instalador ausente ou incompleto.' }
+          if (-not $exe -or $exe.Length -lt 50MB) { Write-Output "::error title=Instalador::Instalador ausente ou incompleto ($($exe.Length) bytes)."; exit 1 }
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
           "$hash  $($exe.Name)" | Out-File "$stage/installer/SHA256SUMS.txt" -Encoding ascii
           Copy-Item "$stage/MANIFEST.json" "$stage/installer/MANIFEST.json"
