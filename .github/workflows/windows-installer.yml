@@ -57,7 +57,20 @@ jobs:
         env:
           CRM_PYTHON_COMMAND: python
           PYTHONPATH: ${{ github.workspace }}\.python-deps
-        run: node --test --test-concurrency=1 --test-reporter=dot (Get-ChildItem crm/test -Filter *.test.js | ForEach-Object { $_.FullName })
+        run: |
+          $arquivos = Get-ChildItem crm/test -Filter *.test.js | ForEach-Object { $_.FullName }
+          $saida = & node --test --test-concurrency=1 --test-reporter=tap @arquivos 2>&1 | ForEach-Object { "$_" }
+          $codigo = $LASTEXITCODE
+          $saida | Out-File test-output.txt -Encoding utf8
+          $saida | Where-Object { $_ -match '^# (tests|pass|fail|skipped)' } | ForEach-Object { Write-Output "::notice title=Testes::$_" }
+          for ($i = 0; $i -lt $saida.Count; $i++) {
+            if ($saida[$i] -match '^\s*not ok') {
+              $detalhe = (($saida[$i..([Math]::Min($i + 14, $saida.Count - 1))]) -join ' | ') -replace '[\r\n]+', ' '
+              if ($detalhe.Length -gt 900) { $detalhe = $detalhe.Substring(0, 900) }
+              Write-Output "::warning title=Teste falhou::$detalhe"
+            }
+          }
+          exit $codigo
 
       - name: Gerar instalador
         shell: pwsh
