@@ -71,8 +71,12 @@ jobs:
               exit 1
             }
           }
-          Write-Output "Python em: $env:pythonLocation"
-          Invoke-Etapa 'Preparar e gerar instalador' @('crm/tools/prepare-desktop.js', $env:ACCOUNTS_ORIGIN, $env:pythonLocation, $stage, $env:VERSION)
+          $py = Join-Path $env:RUNNER_TEMP 'python-portatil'
+          robocopy $env:pythonLocation $py /E /NFL /NDL /NJH /NJS /NP /XD (Join-Path $env:pythonLocation 'Lib/site-packages') (Join-Path $env:pythonLocation 'Scripts') | Out-Null
+          if ($LASTEXITCODE -ge 8) { Write-Output "::error title=Python::Falha ao copiar o Python ($LASTEXITCODE)"; exit 1 }
+          $global:LASTEXITCODE = 0
+          Write-Output "Python copiado de $env:pythonLocation para $py"
+          Invoke-Etapa 'Preparar e gerar instalador' @('crm/tools/prepare-desktop.js', $env:ACCOUNTS_ORIGIN, $py, $stage, $env:VERSION)
           Invoke-Etapa 'Conferir pacote' @('crm/tools/check-desktop-stage.js', $stage)
           $exe = Get-ChildItem "$stage/installer" -Filter *.exe | Select-Object -First 1
           if (-not $exe -or $exe.Length -lt 50MB) { Write-Output "::error title=Instalador::Instalador ausente ou incompleto ($($exe.Length) bytes)."; exit 1 }
