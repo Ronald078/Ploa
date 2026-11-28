@@ -69,7 +69,7 @@ export function Shell({ children, busy, syncLabel, refresh, view = 'overview',ac
         </div>
         <div className="sidebar-welcome"><span>Bem-vindo de volta</span><strong>{account?.account?.name||operator}</strong><p>Sua prospecção em um só lugar.</p></div>
         <nav className="side-nav" id="ploa-side-nav" aria-label="Módulos do painel">
-          {groups.map(([group, items]) => [group,items.filter(([id])=>!account||account.account.modules[id==='overview'?'dashboard':id])]).filter(([,items])=>items.length).map(([group, items]) => <React.Fragment key={group}>
+          {groups.map(([group, items]) => [group,items.filter(([id])=>!account||account.account.modules[id==='overview'?'dashboard':id==='anuncios'?'ads':id])]).filter(([,items])=>items.length).map(([group, items]) => <React.Fragment key={group}>
             <p className="nav-heading">{group}</p>
             {items.map(([id, name, description]) => <a className="nav-item" key={id} href={pageLink(id)} onClick={() => setOpen(false)} aria-current={id === (view==='agenda'?'leads':view) ? 'page' : undefined} aria-label={name} title={name}>
               <span className="nav-icon"><Icon name={id} /></span><span><strong>{name}</strong><small>{description}</small></span>

@@ -47,6 +47,56 @@ function createRequestHandler({
   isShuttingDown = () => false
 }) {
   const processStreams=createProcessStreams(()=>getProcessesSnapshot?.()||{});
+  // Criado só quando uma rota de demo é usada: alguns usos do handler não têm pasta de dados.
+  let demoState=null;
+  function demoContext(){
+    if(demoState)return demoState;
+    if(!PROJECT_ROOT)throw Object.assign(new Error('Demos indisponíveis nesta instalação.'),{statusCode:503});
+    const file=require('node:path').join(PROJECT_ROOT,'.ploa-local','demos-service.json');
+    const store=require('./demo-store').createDemoStore({root:PROJECT_ROOT,codeRoot,publishConfig:()=>{
+      try{return JSON.parse(require('node:fs').readFileSync(file,'utf8'));}catch{return null;}
+    }});
+    return demoState={file,store};
+  }
+  async function handleDemoRoute(request,response,pathname){
+    const {file:demoServiceFile,store:demos}=demoContext();
+    if(request.method==='GET'&&pathname==='/api/demos/candidates'){sendJson(response,200,{candidates:demos.candidates(300)});return true;}
+    if(request.method==='GET'&&pathname==='/api/demos'){sendJson(response,200,{demos:demos.list(),serviceConfigured:require('node:fs').existsSync(demoServiceFile)});return true;}
+    const preview=/^\/api\/demos\/([a-z0-9-]{1,80})\/preview$/.exec(pathname);
+    if(request.method==='GET'&&preview){
+      const html=demos.render(preview[1]);
+      response.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-robots-tag':'noindex'});response.end(html);return true;
+    }
+    if(!pathname.startsWith('/api/demos'))return false;
+    if(!requestIsLocalAndSameOrigin(request)){sendJson(response,403,{erro:'Origem da atualização não permitida.'});return true;}
+    if(request.method==='POST'&&pathname==='/api/demos'){const body=await readJsonBody(request,8*1024);sendJson(response,200,{demo:await demos.createFromLead(String(body.phone||''))});return true;}
+    const one=/^\/api\/demos\/([a-z0-9-]{1,80})(\/publish)?$/.exec(pathname);
+    if(!one)return false;
+    if(request.method==='PUT'&&!one[2]){sendJson(response,200,{demo:demos.update(one[1],await readJsonBody(request,16*1024))});return true;}
+    if(request.method==='DELETE'&&!one[2]){demos.remove(one[1]);sendJson(response,200,{ok:true});return true;}
+    if(request.method==='POST'&&one[2]){sendJson(response,200,{demo:await demos.publish(one[1])});return true;}
+    return false;
+  }
+  async function handleConnectionRoute(request,response,pathname){
+    if(!PROJECT_ROOT)throw Object.assign(new Error('Conexões indisponíveis nesta instalação.'),{statusCode:503});
+    const connections=require('./connections');
+    if(request.method==='GET'&&pathname==='/api/connections'){sendJson(response,200,connections.connectionStatus(PROJECT_ROOT));return true;}
+    if(!requestIsLocalAndSameOrigin(request)){sendJson(response,403,{erro:'Origem da atualização não permitida.'});return true;}
+    const seen=/^\/api\/connections\/([a-z]+)\/seen$/.exec(pathname);
+    if(request.method==='POST'&&seen){sendJson(response,200,connections.markSeen(PROJECT_ROOT,seen[1]));return true;}
+    if(request.method==='POST'&&pathname==='/api/connections/demos/activate'){
+      const body=await readJsonBody(request,4*1024),code=String(body.code||'').trim();
+      if(!/^[A-Za-z0-9_]{32,128}$/.test(code)){sendJson(response,400,{erro:'Código de ativação inválido.'});return true;}
+      const origin=require('./demo-store').DEMOS_ORIGIN;
+      const check=await fetch(origin+'/api/ping',{headers:{authorization:'Bearer '+code},redirect:'error',signal:AbortSignal.timeout(15000)}).catch(()=>null);
+      if(!check){sendJson(response,502,{erro:'Não foi possível falar com o serviço de demos. Confira a internet e tente de novo.'});return true;}
+      if(!check.ok){sendJson(response,400,{erro:'Código de ativação não reconhecido. Confira com quem te enviou.'});return true;}
+      const fs=require('node:fs'),path=require('node:path'),file=path.join(PROJECT_ROOT,'.ploa-local','demos-service.json');
+      fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({origin,token:code},null,2));
+      sendJson(response,200,connections.connectionStatus(PROJECT_ROOT));return true;
+    }
+    return false;
+  }
   return async (request, response) => {
   if (!new Set([HOST + ':' + PORT, 'localhost:' + PORT]).has(String(request.headers.host || '').toLowerCase())) {
     sendJson(response,403,{erro:'O painel aceita somente o endereço local configurado.'}); return;
@@ -236,6 +286,14 @@ function createRequestHandler({
     if (request.method === 'GET' && pathname === '/api/ads') {
       sendJson(response, 200, await getAdsCatalogSnapshot());
       return;
+    }
+
+    if (pathname === '/api/connections' || pathname.startsWith('/api/connections/')) {
+      if (await handleConnectionRoute(request, response, pathname)) return;
+    }
+
+    if (pathname === '/api/demos' || pathname.startsWith('/api/demos/')) {
+      if (await handleDemoRoute(request, response, pathname)) return;
     }
 
     if (request.method === 'GET' && pathname === '/api/settings') {

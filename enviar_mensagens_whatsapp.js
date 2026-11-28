@@ -646,6 +646,42 @@ const ARQUIVO_LEADS = 'leads.json';
 const ARQUIVO_MAPEAMENTO_CONTATOS = 'mapeamento_contatos.json';
 // ==============================
 
+// Ritmo mais próximo do humano: pausa longa a cada bloco de envios e
+// "digitando..." antes de cada mensagem. Valores vêm do painel.
+function sortearEntre(minimo, maximo) {
+  return Math.floor(Math.random() * (maximo - minimo + 1)) + minimo;
+}
+async function pausaEntreBlocos(enviosNoBloco) {
+  const m = CONFIGURACOES_OPERACAO.messages || {};
+  const tamanho = Number(m.batchSize) || 0;
+  if (!tamanho || enviosNoBloco < tamanho) return false;
+  const minimo = Math.max(0, Number(m.batchPauseMinMinutes) || 0) * 60000;
+  const maximo = Math.max(minimo, (Number(m.batchPauseMaxMinutes) || 0) * 60000);
+  const ms = sortearEntre(minimo, maximo);
+  console.log(`\n⏸️  ${enviosNoBloco} mensagens enviadas neste bloco. Pausa de ${Math.round(ms / 60000)} min antes do próximo bloco.\n`);
+  atualizarAndamentoEnvios({ proximoEnvioEm: new Date(Date.now() + ms).toISOString(), esperaTipo: 'pausa_bloco' });
+  await new Promise(resolve => setTimeout(resolve, ms));
+  await aguardarControlePloa();
+  atualizarAndamentoEnvios({ proximoEnvioEm: null });
+  return true;
+}
+async function simularDigitacao(chatId) {
+  const segundos = Number(CONFIGURACOES_OPERACAO.messages?.typingSeconds) || 0;
+  if (segundos <= 0 || typeof client?.getChatById !== 'function') return;
+  try {
+    const chat = await Promise.race([
+      client.getChatById(chatId),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('tempo esgotado')), 10000)),
+    ]);
+    if (!chat || typeof chat.sendStateTyping !== 'function') return;
+    await chat.sendStateTyping();
+    await new Promise(resolve => setTimeout(resolve, Math.round(segundos * 1000 * (0.7 + Math.random() * 0.6))));
+    if (typeof chat.clearState === 'function') await chat.clearState().catch(() => {});
+  } catch {
+    // "Digitando..." é cosmético: qualquer falha aqui não impede nem altera o envio.
+  }
+}
+
 function delayAleatorio() {
   const ms = Math.floor(Math.random() * (INTERVALO_MAX_MS - INTERVALO_MIN_MS + 1)) + INTERVALO_MIN_MS;
   atualizarAndamentoEnvios({ proximoEnvioEm: new Date(Date.now()+ms).toISOString(), esperaTipo:'intervalo' });
@@ -1834,6 +1870,7 @@ async function executarFilaAoFicarPronto() {
   let falhasConsecutivas = 0;
   let acionamentosDisjuntor = 0;
   let recusasServidorSeguidas = 0;
+  let enviosNoBloco = 0;
   let reiniciarAposErroDeConexao = false;
   let limiteDiarioAtingido = false;
   preservarFalhasNoLidDoUltimoLog();
@@ -1928,6 +1965,7 @@ async function executarFilaAoFicarPronto() {
 
       // Sorteia uma espera dentro da faixa salva no painel antes de mandar a
       // mensagem para este contato novo (nunca recebeu mensagem antes).
+      if (await pausaEntreBlocos(enviosNoBloco)) enviosNoBloco = 0;
       const esperaContatoNovoMs = Math.floor(Math.random() * (DELAY_CONTATO_NOVO_MAX_MS - DELAY_CONTATO_NOVO_MIN_MS + 1)) + DELAY_CONTATO_NOVO_MIN_MS;
       console.log(`[${indice + 1}/${contatos.length}] Aguardando ${esperaContatoNovoMs / 1000}s antes de enviar para ${nome || numero} (contato novo)...`);
       atualizarAndamentoEnvios({proximoEnvioEm:new Date(Date.now()+esperaContatoNovoMs).toISOString(),esperaTipo:'contato'});
@@ -1935,6 +1973,7 @@ async function executarFilaAoFicarPronto() {
       await aguardarControlePloa();
       atualizarAndamentoEnvios({proximoEnvioEm:null});
       await autorizarContaPloa(['messages']);
+      await simularDigitacao(chatId);
 
       enviosPendentes[numero] = {
         numero,
@@ -1983,6 +2022,7 @@ async function executarFilaAoFicarPronto() {
       falhasConsecutivas = 0; // sucesso zera o contador do disjuntor
       acionamentosDisjuntor = 0;
       recusasServidorSeguidas = 0;
+      enviosNoBloco += 1;
       if (encerrarSeAtingiuLimite()) break;
 
     } catch (erro) {

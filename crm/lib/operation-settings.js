@@ -19,6 +19,10 @@ const DEFAULT_OPERATION_SETTINGS = Object.freeze({
     delayMaxSeconds: 120,
     dailyLimit: 35,
     targetCountry: '',
+    batchSize: 5,
+    batchPauseMinMinutes: 10,
+    batchPauseMaxMinutes: 20,
+    typingSeconds: 4,
   }),
   search: Object.freeze({
     localities: Object.freeze([]),
@@ -126,6 +130,22 @@ function normalizeOperationSettings(raw = {}) {
   if (delayMaxSeconds < delayMinSeconds) {
     throw settingsError('O atraso máximo não pode ser menor que o atraso mínimo.');
   }
+  const defaults = DEFAULT_OPERATION_SETTINGS.messages;
+  const batchSize = normalizeInteger(messages.batchSize, defaults.batchSize, 'Mensagens por bloco (0 = sem pausa)', 0, 100);
+  const batchPauseMinMinutes = normalizeInteger(messages.batchPauseMinMinutes, defaults.batchPauseMinMinutes, 'A pausa mínima entre blocos', 1, 180);
+  const batchPauseMaxMinutes = normalizeInteger(messages.batchPauseMaxMinutes, defaults.batchPauseMaxMinutes, 'A pausa máxima entre blocos', 1, 240);
+  if (batchPauseMaxMinutes < batchPauseMinMinutes) {
+    throw settingsError('A pausa máxima entre blocos não pode ser menor que a mínima.');
+  }
+  const typingSeconds = normalizeInteger(messages.typingSeconds, defaults.typingSeconds, 'O tempo de "digitando..."', 0, 20);
+  const scheduleTime = String(messages.scheduleTime ?? '').trim();
+  if (scheduleTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduleTime)) {
+    throw settingsError('O horário de início programado deve estar no formato HH:MM, por exemplo 08:00.');
+  }
+  const scheduleEnabled = messages.scheduleEnabled === true || messages.scheduleEnabled === 'on';
+  if (scheduleEnabled && !scheduleTime) {
+    throw settingsError('Defina o horário antes de ligar o início automático.');
+  }
 
   return {
     version: 1,
@@ -142,6 +162,12 @@ function normalizeOperationSettings(raw = {}) {
         0,
         100000,
       ),
+      batchSize,
+      batchPauseMinMinutes,
+      batchPauseMaxMinutes,
+      typingSeconds,
+      ...(scheduleTime ? { scheduleTime } : {}),
+      ...(scheduleEnabled ? { scheduleEnabled: true } : {}),
     },
     search: {
       localities: normalizeLocalities(search.localities),

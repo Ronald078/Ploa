@@ -337,7 +337,7 @@ function pauseManagedScript(id, action) {
 }
 
 async function stopManagedScriptsOnExit() {
-  pairing.clear();
+  pairing.clear();outreachSchedule.stop();
   shuttingDown=true;clearTimeout(attendanceRetry);attendanceRetry=null;
 
   const waiting=[];
@@ -355,11 +355,18 @@ async function stopManagedScriptsOnExit() {
   for(const state of scriptProcesses.values())if(state.child&&!state.child.killed)state.child.kill('SIGTERM');
 }
   function cancelAttendanceRetry() { clearTimeout(attendanceRetry); attendanceRetry = null; }
+  const outreachSchedule=require('./outreach-schedule').createOutreachSchedule({
+    readSettings:()=>require('./operation-settings').readOperationSettings(PROJECT_ROOT),
+    start:()=>{if(shuttingDown)throw processError('O Ploa está encerrando.',409);return startOutreach();},
+    isActive:()=>activeProcessStatuses.has(scriptProcesses.get('messages').status),
+    log:text=>appendProcessLog(scriptProcesses.get('messages'),'system',text),
+  });
   return { startManagedScript, stopManagedScript, pauseManagedScript, getProcessesSnapshot,
     publicProcessState, processError, cancelAttendanceRetry, attendanceWanted, notifyAttendancePower,
     stopManagedScriptsOnExit, activeProcessStatuses, scriptProcesses,
     requestWhatsappPairing:phone=>{if(shuttingDown)throw processError('O Ploa está encerrando.',409);return pairing.request(phone);},
     cancelWhatsappPairing:()=>pairing.cancel(),
+    startOutreachSchedule:()=>outreachSchedule.begin(),stopOutreachSchedule:()=>outreachSchedule.stop(),outreachSchedule,
     get shuttingDown() { return shuttingDown; } };
 }
 module.exports = { createProcessManager };

@@ -1,0 +1,10 @@
+name = "ploa-demos"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# Criar o namespace antes de publicar: npx wrangler kv namespace create DEMOS
+# e colar o id abaixo. O token de gravação vai como secret: npx wrangler secret put DEMOS_TOKEN
+[[kv_namespaces]]
+binding = "DEMOS"
+id = "7d0316b9ea364f13a74a52391c7140f6"

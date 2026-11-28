@@ -55,6 +55,7 @@ const getAdsCatalogSnapshot = () => getCreativeMiner().legacySnapshot();
 let creativeMiner=null;
 const getCreativeMiner=()=>creativeMiner||=(createCreativeMiner({root:PROJECT_ROOT,workspace,autoStart:process.env.PLOA_ACCOUNT_WORKER!=='1',credentials:createCredentialStore({directory:credentialDirectory(PROJECT_ROOT,'minerador')})}));
 const processes = createProcessManager({ workspace, PORT, PROJECT_ROOT, codeRoot:CODE_ROOT, getOperationsSnapshot });
+processes.startOutreachSchedule();
 const { startManagedScript, stopManagedScript, pauseManagedScript, getProcessesSnapshot,
   notifyAttendancePower, attendanceWanted, activeProcessStatuses, scriptProcesses } = processes;
 const tools = createHttpTools({ HOST, PORT, PUBLIC_ROOT });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { legacyLink } from './model.js';
 
-const paths = { agenda:'/app-next/agenda', overview: '/app-next/dashboard', funnel: '/app-next/funnel', leads: '/app-next/leads', copies:'/app-next/copies',messages:'/app-next/messages',search:'/app-next/search',ai:'/app-next/ai' };
+const paths = { agenda:'/app-next/agenda', overview: '/app-next/dashboard', funnel: '/app-next/funnel', leads: '/app-next/leads', copies:'/app-next/copies',messages:'/app-next/messages',search:'/app-next/search',ai:'/app-next/ai', anuncios:'/app-next/anuncios' };
 export function pageLink(view = 'overview', attention, status) {
   if (!paths[view]) return legacyLink(view, attention, status) + '&from=next';
   const query = new URLSearchParams();

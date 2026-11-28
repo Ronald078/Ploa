@@ -44,7 +44,7 @@ test('andamento visual recupera EPERM transitório e não prende a fila se persi
 async function runSender(t, { limit = 2, initial = 0, continuous = true,
   lockedFile = '', pause = false, pauseAfterLast = false, counterFailure = false,
   unconfirmedAt = 0, sdkFailureAt = 0, sdkFailureAll = false, noLidAt = 0, lidAvailable = false,
-  legacyNoLidPending = false } = {}) {
+  legacyNoLidPending = false, extraMessages = {} } = {}) {
   const parent = fs.realpathSync(os.tmpdir());
   const root = fs.mkdtempSync(path.join(parent, 'ploa-limit-test-'));
   t.after(() => {
@@ -54,7 +54,7 @@ async function runSender(t, { limit = 2, initial = 0, continuous = true,
     fs.rmSync(target, { recursive: true, force: true });
   });
   const source = path.resolve(__dirname, '../../enviar_mensagens_whatsapp.js');
-  const result = { sends: [], ipc: [], timers: [], logs: [], destroyed: 0, exits: [] };
+  const result = { sends: [], ipc: [], timers: [], logs: [], destroyed: 0, exits: [], typing: [] };
   const fakeProcess = new EventEmitter();
   Object.assign(fakeProcess, {
     pid: 987654, env: continuous ? { PLOA_CONTINUOUS_AGENT: '1' } : {},
@@ -73,6 +73,7 @@ async function runSender(t, { limit = 2, initial = 0, continuous = true,
     async destroy() { result.destroyed++; }
     async isRegisteredUser() { return true; }
     async getState() { return 'CONNECTED'; }
+    async getChatById(id) { return { sendStateTyping: async () => { result.typing.push(id); }, clearState: async () => {} }; }
     async getContactLidAndPhone(userIds) {
       return lidAvailable ? [{ lid: 'resolved-contact@lid', pn: userIds[0] }] : [{}];
     }
@@ -93,7 +94,7 @@ async function runSender(t, { limit = 2, initial = 0, continuous = true,
   const bridge = { enabled: true, control: () => pause ? 'pause' : '',
     event: async () => {}, trackSend: (to, text, send) => send(),
     start() {}, close() {}, isBusy: () => false };
-  const settings = { messages: { dailyLimit: limit, delayMinSeconds: 0, delayMaxSeconds: 0 } };
+  const settings = { messages: { dailyLimit: limit, delayMinSeconds: 0, delayMaxSeconds: 0, ...extraMessages } };
   const fixtureDescriptors = new Set();
   const insideFixture = file => {
     if (typeof file === 'number') { assert.ok(fixtureDescriptors.has(file), 'Descritor fora da fixture'); return; }
@@ -234,6 +235,20 @@ test('recusa isolada do servidor não pausa quando o envio seguinte confirma', a
   const result = await runSender(t, { limit: 0, sdkFailureAt: 2 });
   assert.equal(result.sends.length, 5);
   assert.equal(result.progress.status, 'concluida');
+});
+
+test('pausa longa a cada bloco de envios e segue a fila depois', async t => {
+  const result = await runSender(t, { limit: 0, extraMessages: { batchSize: 2, batchPauseMinMinutes: 0, batchPauseMaxMinutes: 0 } });
+  assert.equal(result.sends.length, 5);
+  assert.equal(result.progress.status, 'concluida');
+  assert.equal(result.logs.filter(line => line.includes('mensagens enviadas neste bloco')).length, 2);
+});
+
+test('mostra digitando antes de cada envio sem alterar o resultado', async t => {
+  const result = await runSender(t, { limit: 0, extraMessages: { typingSeconds: 0.0001 } });
+  assert.equal(result.sends.length, 5);
+  assert.equal(result.typing.length, 5);
+  assert.equal(result.counter.enviados, 5);
 });
 
 test('sem vínculo LID retornado, não repete o PN e a falha não reserva cota', async t => {

@@ -24,7 +24,7 @@ test('normalização compartilhada preserva DDI e separa números da mesma célu
 });
 test('configuração antiga continua geral; seleção de país persiste sem alterar atrasos e limite', async t => {
   assert.equal(normalizeOperationSettings({ messages: { dailyLimit: 18 } }).messages.targetCountry, '');
-  const root = temporaryRoot(t), messages = { delayMinSeconds: 40, delayMaxSeconds: 120, dailyLimit: 18, targetCountry: 'Portugal' };
+  const root = temporaryRoot(t), messages = { delayMinSeconds: 40, delayMaxSeconds: 120, dailyLimit: 18, targetCountry: 'Portugal', batchSize: 5, batchPauseMinMinutes: 10, batchPauseMaxMinutes: 20, typingSeconds: 4 };
   await writeOperationSettings(root, { messages }); assert.deepEqual((await readOperationSettings(root)).messages, messages);
   for (const value of ['Outro país', '../../file', null, 123, {}, 'Todos']) assert.throws(() => targetCountry(value), { code: 'PLOA_AUDIENCE_INVALID' });
 });

@@ -24,6 +24,10 @@ test('usa os valores atuais quando ainda não existe configuração salva', asyn
     delayMaxSeconds: 120,
     dailyLimit: 35,
     targetCountry: '',
+    batchSize: 5,
+    batchPauseMinMinutes: 10,
+    batchPauseMaxMinutes: 20,
+    typingSeconds: 4,
   });
   assert.deepEqual(settings.search, { localities: [], categories: [] });
 });
@@ -40,7 +44,7 @@ test('salva e relê atraso, limite, localidades e categorias adicionais', async 
 
   await writeOperationSettings(root, payload);
   await writeOperationSettings(root, payload);
-  assert.deepEqual(await readOperationSettings(root), { version: 1, ...payload, messages: { ...payload.messages, targetCountry: '' } });
+  assert.deepEqual(await readOperationSettings(root), { version: 1, ...payload, messages: { ...payload.messages, targetCountry: '', batchSize: 5, batchPauseMinMinutes: 10, batchPauseMaxMinutes: 20, typingSeconds: 4 } });
   assert.equal(fs.existsSync(settingsPath(root)), true);
   assert.equal(fs.existsSync(`${settingsPath(root)}.bak`), true);
 });
@@ -55,6 +59,14 @@ test('limite diário aceita acima de 100 e zero como sem limite', async (context
     writeOperationSettings(root, { messages: { delayMinSeconds: 40, delayMaxSeconds: 120, dailyLimit: -1 }, search: { localities: [], categories: [] } }),
     /limite diário/
   );
+});
+
+test('pausa entre blocos e digitando são validados', async (context) => {
+  const root = await temporaryRoot(context);
+  const base = { delayMinSeconds: 90, delayMaxSeconds: 240, dailyLimit: 40 };
+  await writeOperationSettings(root, { messages: { ...base, batchSize: 5, batchPauseMinMinutes: 10, batchPauseMaxMinutes: 20, typingSeconds: 4 }, search: { localities: [], categories: [] } });
+  assert.equal((await readOperationSettings(root)).messages.batchPauseMaxMinutes, 20);
+  await assert.rejects(writeOperationSettings(root, { messages: { ...base, batchPauseMinMinutes: 20, batchPauseMaxMinutes: 10 }, search: { localities: [], categories: [] } }), /pausa máxima/);
 });
 
 test('rejeita configurações que poderiam quebrar a execução', async (context) => {

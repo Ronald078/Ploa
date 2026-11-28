@@ -3,12 +3,14 @@ const http=require('node:http');
 const {CloudError}=require('./errors');
 const {UUID}=require('../lib/account-data');
 const setup=require('../lib/account-setup');
-const VIEWS={dashboard:'dashboard',funnel:'funnel',leads:'leads',search:'search',messages:'messages',ai:'ai',copies:'copies',agenda:'leads'};
+const VIEWS={dashboard:'dashboard',funnel:'funnel',leads:'leads',search:'search',messages:'messages',ai:'ai',copies:'copies',agenda:'leads',anuncios:'ads'};
 function modulesFor(pathname,method){
  if(pathname.startsWith('/api/internal/'))throw new CloudError(403,'internal','Esta rota pertence ao agente local.');
  if(/^\/api\/processes\/(messages|search)(?:\/|$)/.test(pathname))return[pathname.split('/')[3]];
  if(pathname.startsWith('/api/whatsapp'))return['messages','ai'];
  if(pathname==='/api/messages-audience')return['messages'];
+ if(pathname==='/api/demos'||pathname.startsWith('/api/demos/'))return['messages','leads'];
+ if(pathname==='/api/connections'||pathname.startsWith('/api/connections/'))return['dashboard','funnel','leads','search','messages','ai','copies','ads'];
  if(pathname.startsWith('/api/creative-miner')||pathname.startsWith('/api/ads'))return['ads'];
  if(pathname.startsWith('/api/ai-tests')||pathname.startsWith('/api/triage'))return['ai'];
  if(pathname.startsWith('/api/copies')||pathname.startsWith('/api/workspace/copies/'))return['copies'];
