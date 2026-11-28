@@ -142,6 +142,10 @@ function normalizeOperationSettings(raw = {}) {
   if (scheduleTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduleTime)) {
     throw settingsError('O horário de início programado deve estar no formato HH:MM, por exemplo 08:00.');
   }
+  const warmupStart = String(messages.warmupStart ?? '').trim();
+  if (warmupStart && !/^\d{4}-\d{2}-\d{2}$/.test(warmupStart)) {
+    throw settingsError('A data de início do aquecimento deve estar no formato AAAA-MM-DD.');
+  }
   const scheduleEnabled = messages.scheduleEnabled === true || messages.scheduleEnabled === 'on';
   if (scheduleEnabled && !scheduleTime) {
     throw settingsError('Defina o horário antes de ligar o início automático.');
@@ -167,6 +171,7 @@ function normalizeOperationSettings(raw = {}) {
       batchPauseMaxMinutes,
       typingSeconds,
       ...(scheduleTime ? { scheduleTime } : {}),
+      ...(warmupStart ? { warmupStart } : {}),
       ...(scheduleEnabled ? { scheduleEnabled: true } : {}),
     },
     search: {

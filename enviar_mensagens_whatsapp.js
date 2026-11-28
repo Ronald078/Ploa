@@ -599,12 +599,16 @@ let CATEGORIAS_RESPOSTA_AUTOMATICA = carregarCopysRespostasAutomaticas(
 // Limite de mensagens ENVIADAS COM SUCESSO por dia. Ao atingir o limite,
 // o script para e você roda de novo amanhã — ele retoma sozinho de onde
 // parou (números já enviados são pulados). Use 0 ou null para não ter limite.
-let LIMITE_DIARIO_ENVIOS = CONFIGURACOES_OPERACAO.messages.dailyLimit;
+const protecaoNumero = require('./crm/lib/number-guard');
+const guardaNumero = protecaoNumero.createNumberGuard(PASTA_DO_SCRIPT);
+// Modo aquecimento: nos primeiros dias de um número novo, o limite do dia é menor e sobe sozinho.
+const limiteDiarioEfetivo = () => protecaoNumero.effectiveDailyLimit(CONFIGURACOES_OPERACAO.messages.dailyLimit, CONFIGURACOES_OPERACAO.messages.warmupStart);
+let LIMITE_DIARIO_ENVIOS = limiteDiarioEfetivo();
 function recarregarConfiguracoesPloa(){
   CONFIGURACOES_OPERACAO=carregarConfiguracoesOperacao();
   DELAY_CONTATO_NOVO_MIN_MS=CONFIGURACOES_OPERACAO.messages.delayMinSeconds*1000;
   DELAY_CONTATO_NOVO_MAX_MS=CONFIGURACOES_OPERACAO.messages.delayMaxSeconds*1000;
-  LIMITE_DIARIO_ENVIOS=CONFIGURACOES_OPERACAO.messages.dailyLimit;
+  LIMITE_DIARIO_ENVIOS=limiteDiarioEfetivo();
   COPYS_POR_PAIS={brasil:{genericas:MENSAGENS,porCategoria:MENSAGENS_POR_CATEGORIA},portugal:{genericas:MENSAGENS,porCategoria:MENSAGENS_POR_CATEGORIA},...carregarCopysInternacionais()};
   CATEGORIAS_RESPOSTA_AUTOMATICA=carregarCopysRespostasAutomaticas(CATEGORIAS_RESPOSTA_AUTOMATICA_PADRAO);
 }
@@ -1748,6 +1752,16 @@ async function processarMensagemRecebida(msg) {
   registrarResposta({ numero, texto, mensagemId });
   registrarRespostaNoLead(numero, nomeContatoResolvido);
 
+  // Resposta hostil (spam, denúncia, "como conseguiu meu número"): bloqueia, não responde e pausa a fila.
+  if (protecaoNumero.isAlarmReply(texto)) {
+    if (!bloqueados.has(numero)) { bloqueados.add(numero); salvarBloqueados(bloqueados); }
+    const trecho = String(texto).replace(/\s+/g, ' ').trim().slice(0, 80);
+    guardaNumero.trip(trecho, numero);
+    console.error(`>> ALERTA: ${numero} respondeu com sinal de denúncia. Contato bloqueado, sem resposta automática; a fila pausa até amanhã.`);
+    await pontePloa.event({ contact: numero, contactName: nomeContatoResolvido, messageId: mensagemId, direction: 'in', text: texto, actor: 'contact', eligible: false, at: new Date(timestampMensagem * 1000).toISOString() });
+    return;
+  }
+
   const categoria = identificarCategoriaDaResposta(texto);
   await pontePloa.event({ contact: numero,contactName:nomeContatoResolvido, messageId: mensagemId, direction: 'in', text: texto,
     actor: categoria && !categoria.bloquear ? 'bot' : 'contact',
@@ -1900,8 +1914,23 @@ async function executarFilaAoFicarPronto() {
   // Uso um índice manual (em vez de for-of) porque, quando o disjuntor
   // aciona, preciso "ficar no mesmo contato" (não avançar pro próximo)
   // depois da pausa — isso não dá pra fazer direito com for-of/continue.
+  const pararPorAlertaDoNumero = () => {
+    const alerta = guardaNumero.active();
+    if (!alerta) return false;
+    const aviso = `Um contato respondeu com sinal de denúncia ou irritação ("${alerta.reason}"). Para proteger o número, a fila foi pausada até amanhã. O contato foi bloqueado e não recebeu resposta automática.`;
+    console.error(`
+⛔ ${aviso}
+`);
+    atualizarAndamentoEnvios({ status: 'pausada_alerta', contatoAtual: '', proximoEnvioEm: null, erro: aviso });
+    salvarJsonAtomico('log_envios.json', log);
+    if (ATENDIMENTO_CONTINUO_PLOA) concluirCampanhaPloa('error', aviso);
+    return true;
+  };
+
   for (let indice = indiceInicial; indice < contatos.length; indice++) {
+    LIMITE_DIARIO_ENVIOS = limiteDiarioEfetivo();
     if (encerrarSeAtingiuLimite()) break;
+    if (pararPorAlertaDoNumero()) return;
     await autorizarContaPloa(['messages']);
     await aguardarControlePloa();
     const contato = contatos[indice];
@@ -1971,6 +2000,8 @@ async function executarFilaAoFicarPronto() {
       atualizarAndamentoEnvios({proximoEnvioEm:new Date(Date.now()+esperaContatoNovoMs).toISOString(),esperaTipo:'contato'});
       await new Promise(resolve => setTimeout(resolve, esperaContatoNovoMs));
       await aguardarControlePloa();
+      if (pararPorAlertaDoNumero()) return;
+      LIMITE_DIARIO_ENVIOS = limiteDiarioEfetivo();
       atualizarAndamentoEnvios({proximoEnvioEm:null});
       await autorizarContaPloa(['messages']);
       await simularDigitacao(chatId);
