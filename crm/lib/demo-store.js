@@ -4,7 +4,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { demoFromLead, renderDemo, slugify, TEMPLATES } = require('./demo-sites');
+// Os modelos são exclusivos do dono do Ploa: ficam só na instalação dele e não vão no instalador nem no GitHub.
+const TEMPLATES_DIR = path.join(__dirname, 'demo-sites');
+function templatesAvailable() { return fs.existsSync(path.join(TEMPLATES_DIR, 'index.js')); }
+function sites() {
+  if (!templatesAvailable()) throw Object.assign(new Error('Esta empresa ainda não tem um modelo de site próprio. Crie o seu modelo para gerar demos.'), { statusCode: 409 });
+  return require('./demo-sites');
+}
+const demoFromLead = (...a) => sites().demoFromLead(...a);
+const renderDemo = (...a) => sites().renderDemo(...a);
+const slugify = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'empresa';
 
 const FILE = 'demos.json';
 const DEMOS_ORIGIN = 'https://ploa-demos.prospeccao-de-leads.workers.dev';
@@ -42,7 +51,7 @@ function sanitizeEdit(current, patch = {}) {
     if (patch[key] === undefined) continue;
     const value = String(patch[key] ?? '').replace(/\s+/g, ' ').trim().slice(0, key === 'address' ? 160 : 120);
     if (key === 'name' && !value) throw fail('O nome da empresa é obrigatório.');
-    if (key === 'style' && !TEMPLATES[next.template].STYLES?.[value] && value) throw fail('Estilo desconhecido.');
+    if (key === 'style' && !sites().TEMPLATES[next.template].STYLES?.[value] && value) throw fail('Estilo desconhecido.');
     if (key === 'locale' && !['pt-BR', 'pt-PT', 'en-US', 'es-ES'].includes(value)) throw fail('Idioma desconhecido.');
     if ((key === 'instagram' || key === 'facebook') && value && !/^https:\/\//.test(value)) throw fail('Use um link começando com https://.');
     next[key] = key === 'phone' ? value.replace(/\D/g, '').slice(0, 15) : value;
@@ -92,6 +101,7 @@ function createDemoStore({ root, codeRoot = root, publishConfig = () => null, fe
     list: () => Object.values(readAll(root)).sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt))),
     get: (slug) => readAll(root)[slug] || null,
     async createFromLead(phone) {
+      sites();
       const row = await findLeadRow(root, codeRoot, phone);
       if (!row) throw fail('Lead não encontrado na planilha de contatos.', 404);
       const data = demoFromLead(row);
@@ -131,4 +141,4 @@ function createDemoStore({ root, codeRoot = root, publishConfig = () => null, fe
   };
 }
 
-module.exports = { createDemoStore, sanitizeEdit, slugify, DEMOS_ORIGIN };
+module.exports = { createDemoStore, sanitizeEdit, slugify, templatesAvailable, DEMOS_ORIGIN };

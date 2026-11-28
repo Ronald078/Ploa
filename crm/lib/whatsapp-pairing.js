@@ -1,6 +1,12 @@
 'use strict';
 const crypto=require('node:crypto');
 
+const PAIRING_ERRORS={
+  refused:'O WhatsApp recusou gerar o código para esse número. Costuma ser um bloqueio temporário de conexão de aparelhos (conta registrada há pouco ou muitas tentativas). Espere algumas horas e tente de novo.',
+  timeout:'O WhatsApp demorou demais para gerar o código. Tente de novo em alguns minutos ou use o QR Code.',
+  qr:'O WhatsApp ainda está carregando. Espere o QR Code aparecer e peça o código de novo.',
+  default:'Não foi possível gerar o código. Confira o número e tente pelo QR Code ou reconecte o atendimento.',
+};
 function pairingPhone(value){
   const text=String(value||'').trim();
   if(!/^\+?[\d\s().-]+$/.test(text))throw Object.assign(new Error('Informe o número com código do país e DDD, por exemplo +55 11 99999-9999.'),{statusCode:400});
@@ -55,7 +61,7 @@ function createPairingControl({getState,start,active,now=Date.now,setTimeout=glo
     if(message.status==='code'&&typeof message.code==='string'&&/^[A-Z0-9]{8}$/.test(message.code)){
       clearTimeout(timer);timer=null;current={...current,status:'code',code:message.code,expiresAt:now()+180000,error:''};getState().connection='pairing';
     }else if(message.status==='error'){
-      clearTimeout(timer);timer=null;current={...current,status:'error',code:'',expiresAt:0,error:'Não foi possível gerar o código. Confira o número e tente pelo QR Code ou reconecte o atendimento.'};
+      clearTimeout(timer);timer=null;current={...current,status:'error',code:'',expiresAt:0,error:PAIRING_ERRORS[message.reason]||PAIRING_ERRORS.default};
     }
   }
   return{request,cancel,receive,snapshot,clear};

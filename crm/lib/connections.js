@@ -30,6 +30,8 @@ function connectionStatus(root) {
   // Anúncios (Meta) fica sem tutorial por enquanto, a pedido do Ronald.
   const PAUSED = new Set(['meta']);
   const features = Object.fromEntries(FEATURES.map((id) => [id, { ready: ready[id], seen: Boolean(seen[id]), showGuide: managed && !PAUSED.has(id) && !ready[id] && !seen[id] }]));
+  // Sem os modelos do dono, a empresa precisa ter o próprio modelo antes de usar o Demo de sites.
+  if (managed && !require('./demo-store').templatesAvailable()) features.demos = { ...features.demos, ready: false, showGuide: true, needsTemplate: true };
   return { managed, features };
 }
 

@@ -37,7 +37,14 @@ function attachPairingAgent(client,{channel=process,isReady=()=>false,setTimeout
       const task=Promise.resolve(operation).finally(()=>{busy=false;if(target.cancelled&&!disposed)void cancelSdk().catch(()=>{});});
       const value=await Promise.race([task,new Promise((_,reject)=>{deadline=setTimeout(()=>reject(new Error('Pairing timeout')),20000);})]);
       if(session===target&&!target.cancelled){target.acceptEvents=true;code(value);}
-    }catch{if(session===target&&!target.cancelled)send('error');}
+    }catch(error){
+      if(session===target&&!target.cancelled){
+        const text=String(error?.message||error||'').replace(/\d{6,}/g,'#').slice(0,200);
+        const reason=/Pairing timeout/.test(text)?'timeout':/QR not ready/.test(text)?'qr':/Already paired/.test(text)?'paired':'refused';
+        try{console.error('[pareamento] falhou ('+reason+'): '+text);}catch{}
+        send('error',{reason});
+      }
+    }
     finally{clearTimeout(deadline);if(!browserTask)busy=false;}
   }
   async function onMessage(message){

@@ -45,6 +45,16 @@ const GUIDES = {
     tips: ['O plano gratuito da Cloudflare aguenta com folga o volume de demos.', 'Os links não aparecem no Google.', 'Se trocar de computador, é só repetir este passo com um token novo.'],
     cloudflare: true,
   },
+  demosTemplate: {
+    title: 'Demo de sites: crie o seu modelo',
+    what: 'O Demo de sites gera uma prévia de site para cada lead usando um modelo de site da sua empresa, com a sua identidade visual. Os modelos que vêm no Ploa são exclusivos de quem os criou, então cada empresa usa o seu.',
+    needs: ['Um modelo de site próprio, com a sua marca: cores, fontes, logo e estilo das páginas.'],
+    steps: [
+      ['Monte o seu modelo', 'A criação de modelos próprios ainda não está disponível nesta versão do Ploa. Assim que estiver, ela aparece aqui.'],
+      ['Conecte a sua hospedagem', 'Com o modelo pronto, o Ploa pede a sua conta gratuita da Cloudflare para publicar os demos.'],
+    ],
+    tips: ['Enquanto isso, todas as outras funções do Ploa funcionam normalmente.'],
+  },
   meta: {
     title: 'Conecte a Biblioteca de Anúncios da Meta',
     what: 'O minerador busca anúncios ativos na Biblioteca de Anúncios da Meta para você estudar referências e criar os seus criativos.',
@@ -130,6 +140,6 @@ export function ConnectionGate({ feature, connections, reload, mode = 'replace',
     if (feature === 'search') { try { await requestJson('/api/connections/search/seen', 'POST', {}); } catch {} }
     reload();
   };
-  const card = <GuideCard feature={feature} onDone={done} />;
+  const card = <GuideCard feature={info.needsTemplate ? 'demosTemplate' : feature} onDone={done} />;
   return mode === 'above' ? <>{card}{children}</> : card;
 }
