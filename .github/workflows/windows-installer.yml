@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão do instalador, por exemplo 0.2.2-pilot.3'
+        description: 'Versão do instalador, por exemplo 0.2.2-pilot.4'
         required: true
-        default: '0.2.2-pilot.3'
+        default: '0.2.2-pilot.4'
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      VERSION: ${{ inputs.version || '0.2.2-pilot.3' }}
+      VERSION: ${{ inputs.version || '0.2.2-pilot.4' }}
       ACCOUNTS_ORIGIN: https://ploa-contas.prospeccao-de-leads.workers.dev
     steps:
       - uses: actions/checkout@v4
@@ -101,9 +101,9 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Ploa-${{ inputs.version || '0.2.2-pilot.3' }}-Windows
+          name: Ploa-${{ inputs.version || '0.2.2-pilot.4' }}-Windows
           retention-days: 14
           path: |
-            output/desktop-distribution/${{ inputs.version || '0.2.2-pilot.3' }}/installer/*.exe
-            output/desktop-distribution/${{ inputs.version || '0.2.2-pilot.3' }}/installer/SHA256SUMS.txt
-            output/desktop-distribution/${{ inputs.version || '0.2.2-pilot.3' }}/installer/MANIFEST.json
+            output/desktop-distribution/${{ inputs.version || '0.2.2-pilot.4' }}/installer/*.exe
+            output/desktop-distribution/${{ inputs.version || '0.2.2-pilot.4' }}/installer/SHA256SUMS.txt
+            output/desktop-distribution/${{ inputs.version || '0.2.2-pilot.4' }}/installer/MANIFEST.json

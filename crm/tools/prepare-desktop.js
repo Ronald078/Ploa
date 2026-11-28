@@ -45,7 +45,7 @@ async function prepareDesktop({destination,version=VERSION,accountsOrigin,python
  // Reusing staging could retain a private/stale file. Require a new directory.
  try{await fs.mkdir(output);}catch(error){if(error.code==='EEXIST')throw Error('Use um destino de preparação novo, sem arquivos anteriores.');throw error;}
  const resources=path.join(output,'resources'),app=path.join(resources,'app');await fs.mkdir(app,{recursive:true});
- const files=['enviar_mensagens_whatsapp.js','buscar_leads.py','puppeteer.config.cjs','crm/lib/demo-sites','crm/desktop.js','crm/desktop-accounts.js','crm/server.js','crm/attendance-agent.js','crm/ai-contact-test.js','crm/startup.html','crm/search-catalog.json'];
+ const files=['enviar_mensagens_whatsapp.js','buscar_leads.py','puppeteer.config.cjs','crm/lib/demo-sites','crm/demo_lead.py','crm/contact_rows.py','crm/demos-worker/worker.bundle.js','crm/desktop.js','crm/desktop-accounts.js','crm/server.js','crm/attendance-agent.js','crm/ai-contact-test.js','crm/startup.html','crm/search-catalog.json'];
  for(const name of await fs.readdir(path.join(ROOT,'crm')))if(name.endsWith('.py'))files.push('crm/'+name);
  for(const folder of ['crm/lib','crm/cloud'])for(const name of await fs.readdir(path.join(ROOT,folder)))if(/\.(?:js|mjs|json)$/.test(name)&&name!=='package-lock.json'&&name!=='package.json')files.push(folder+'/'+name);
  for(const relative of files)await copyTree(path.join(ROOT,relative),path.join(app,relative));

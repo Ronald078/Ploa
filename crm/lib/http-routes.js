@@ -84,16 +84,13 @@ function createRequestHandler({
     if(!requestIsLocalAndSameOrigin(request)){sendJson(response,403,{erro:'Origem da atualização não permitida.'});return true;}
     const seen=/^\/api\/connections\/([a-z]+)\/seen$/.exec(pathname);
     if(request.method==='POST'&&seen){sendJson(response,200,connections.markSeen(PROJECT_ROOT,seen[1]));return true;}
-    if(request.method==='POST'&&pathname==='/api/connections/demos/activate'){
-      const body=await readJsonBody(request,4*1024),code=String(body.code||'').trim();
-      if(!/^[A-Za-z0-9_]{32,128}$/.test(code)){sendJson(response,400,{erro:'Código de ativação inválido.'});return true;}
-      const origin=require('./demo-store').DEMOS_ORIGIN;
-      const check=await fetch(origin+'/api/ping',{headers:{authorization:'Bearer '+code},redirect:'error',signal:AbortSignal.timeout(15000)}).catch(()=>null);
-      if(!check){sendJson(response,502,{erro:'Não foi possível falar com o serviço de demos. Confira a internet e tente de novo.'});return true;}
-      if(!check.ok){sendJson(response,400,{erro:'Código de ativação não reconhecido. Confira com quem te enviou.'});return true;}
+    if(request.method==='POST'&&pathname==='/api/connections/demos/cloudflare'){
+      // Cada empresa usa a própria conta Cloudflare; o token de API é usado só agora e não fica salvo.
+      const body=await readJsonBody(request,4*1024);
+      const service=await require('./cloudflare-demos').setupCloudflareDemos({apiToken:body.apiToken});
       const fs=require('node:fs'),path=require('node:path'),file=path.join(PROJECT_ROOT,'.ploa-local','demos-service.json');
-      fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify({origin,token:code},null,2));
-      sendJson(response,200,connections.connectionStatus(PROJECT_ROOT));return true;
+      fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,JSON.stringify(service,null,2));
+      sendJson(response,200,{...connections.connectionStatus(PROJECT_ROOT),demos:{origin:service.origin,live:service.live}});return true;
     }
     return false;
   }

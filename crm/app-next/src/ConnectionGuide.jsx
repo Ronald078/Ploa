@@ -34,15 +34,16 @@ const GUIDES = {
   },
   demos: {
     title: 'Ative o Demo de sites',
-    what: 'Gera uma prévia de site para cada lead, com o nome e o segmento da empresa, e publica num link para você mandar quando o lead responder.',
-    needs: ['Um código de ativação do serviço de demos do Ploa.', 'Internet.'],
+    what: 'Gera uma prévia de site para cada lead, com o nome e o segmento da empresa, e publica num link para você mandar quando o lead responder. Os sites ficam na sua própria conta da Cloudflare: os dados e os links são seus.',
+    needs: ['Uma conta gratuita na Cloudflare (o plano grátis basta).', 'Um token de API criado nessa conta.', '5 minutos.'],
     steps: [
-      ['Peça o seu código', 'Solicite ao suporte do Ploa o código de ativação do Demo de sites. Ele é único para a sua empresa.'],
-      ['Cole o código abaixo', 'O Ploa confere o código com o serviço e libera a publicação.'],
+      ['Crie a sua conta na Cloudflare', 'Cadastre-se com o seu e-mail e confirme o e-mail que a Cloudflare enviar. Não precisa de cartão nem de domínio.', 'https://dash.cloudflare.com/sign-up'],
+      ['Crie o token de API', 'Em "Meu perfil" → "Tokens de API", clique em "Criar token" e use o modelo "Edit Cloudflare Workers". Em "Account Resources" escolha a sua conta, avance e clique em "Criar token". Copie o token: ele só aparece uma vez.', 'https://dash.cloudflare.com/profile/api-tokens'],
+      ['Cole o token abaixo', 'O Ploa monta sozinho o serviço de demos na sua conta e cria o seu endereço de publicação. O token é usado só nessa hora e não fica salvo.'],
       ['Gere o primeiro demo', 'Escolha um cliente que respondeu, gere o demo, confira a prévia e publique.'],
     ],
-    tips: ['Os links não aparecem no Google.', 'Outra empresa não consegue alterar os seus demos.'],
-    activate: true,
+    tips: ['O plano gratuito da Cloudflare aguenta com folga o volume de demos.', 'Os links não aparecem no Google.', 'Se trocar de computador, é só repetir este passo com um token novo.'],
+    cloudflare: true,
   },
   meta: {
     title: 'Conecte a Biblioteca de Anúncios da Meta',
@@ -87,11 +88,11 @@ function TokenForm({ onSaved }) {
   </form>;
 }
 
-function ActivateForm({ onSaved }) {
-  const [code, setCode] = useState(''), [busy, setBusy] = useState(false), [msg, setMsg] = useState('');
-  return <form onSubmit={async (event) => { event.preventDefault(); setBusy(true); setMsg(''); try { const status = await requestJson('/api/connections/demos/activate', 'POST', { code: code.trim() }); setCode(''); onSaved(status); } catch (error) { setMsg(error.message); } finally { setBusy(false); } }}>
-    <div className="next-operation-grid"><Field label="Código de ativação" value={code} onChange={setCode} autoComplete="off" required minLength={32} /></div>
-    <div className="ploa-actions"><Button primary type="submit" disabled={busy || code.trim().length < 32}>{busy ? 'Conferindo…' : 'Ativar e testar'}</Button></div>
+function CloudflareForm({ onSaved }) {
+  const [token, setToken] = useState(''), [busy, setBusy] = useState(false), [msg, setMsg] = useState('');
+  return <form onSubmit={async (event) => { event.preventDefault(); setBusy(true); setMsg(''); try { const status = await requestJson('/api/connections/demos/cloudflare', 'POST', { apiToken: token.trim() }); setToken(''); onSaved(status); } catch (error) { setMsg(error.message); } finally { setBusy(false); } }}>
+    <div className="next-operation-grid"><Field label="Token de API da Cloudflare" type="password" value={token} onChange={setToken} autoComplete="off" required minLength={30} /></div>
+    <div className="ploa-actions"><Button primary type="submit" disabled={busy || token.trim().length < 30}>{busy ? 'Montando na sua conta… (até 1 minuto)' : 'Conectar e montar'}</Button></div>
     {msg ? <p className="ploa-note" role="alert">{msg}</p> : null}
   </form>;
 }
@@ -107,7 +108,7 @@ export function GuideCard({ feature, onDone, onClose }) {
       <h3 style={{ margin: '0 0 8px', fontSize: '.95rem' }}>Passo a passo</h3>
       <ol style={{ margin: '0 0 20px', paddingLeft: 20, display: 'grid', gap: 12 }}>{g.steps.map(([title, text, link]) => <li key={title}><b>{title}</b><br /><span>{text}</span>{link ? <><br /><a className="text-action" href={link} target="_blank" rel="noopener noreferrer">Abrir {new URL(link).hostname.replace(/^www\./, '')} ↗</a></> : null}</li>)}</ol>
       {g.tips?.length ? <><h3 style={{ margin: '0 0 8px', fontSize: '.95rem' }}>Dicas</h3><ul style={{ margin: '0 0 20px', paddingLeft: 20, display: 'grid', gap: 6 }}>{g.tips.map((t) => <li key={t}>{t}</li>)}</ul></> : null}
-      {g.activate ? <ActivateForm onSaved={onDone} /> : null}
+      {g.cloudflare ? <CloudflareForm onSaved={onDone} /> : null}
       {g.token ? <TokenForm onSaved={onDone} /> : null}
       <div className="ploa-actions">
         {g.action ? <a className="button button-primary" href={g.action.href()}>{g.action.label}</a> : null}
