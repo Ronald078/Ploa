@@ -10,15 +10,15 @@ function normalizedAd(raw){
   const body=clean(raw.body??raw.text??raw.summary,16000),title=clean(raw.title||body.slice(0,95)||'Referência sem título',180),advertiser=clean(raw.advertiser||raw.page_name||'Não informado',180);
   const referenceUrl=publicUrl(raw.referenceUrl||raw.ad_snapshot_url||''),source=raw.source==='meta'?'meta':'import';
   const externalId=clean(raw.externalId|| (source==='meta'?raw.id:'') || (()=>{try{const url=new URL(referenceUrl);return ['facebook.com','www.facebook.com','pt-br.facebook.com'].includes(url.hostname)&&url.pathname.startsWith('/ads/library')?url.searchParams.get('id')||'':'';}catch{return'';}})(),160);
-  const country=['BR','PT','ES','US'].includes(raw.country)?raw.country:'BR';
+  const country=['BR','PT','ES','US','MX','AR','CO','CL','PE','GB','CA','AU','FR','IT','DE'].includes(raw.country)?raw.country:'BR';
   const date=value=>Number.isFinite(Date.parse(value))?new Date(value).toISOString():null;
-  const countries=[...new Set([country,...(Array.isArray(raw.countries)?raw.countries:[])].filter(value=>['BR','PT','ES','US'].includes(value)))];
+  const countries=[...new Set([country,...(Array.isArray(raw.countries)?raw.countries:[])].filter(value=>['BR','PT','ES','US','MX','AR','CO','CL','PE','GB','CA','AU','FR','IT','DE'].includes(value)))];
   const reachValue=raw.euReach??raw.eu_total_reach,reach=Number(reachValue),euReach=reachValue!==null&&reachValue!==undefined&&String(reachValue).trim()!==''&&Number.isSafeInteger(reach)&&reach>=0?reach:null;
   let snapshotUrl='';try{const url=new URL(raw.snapshotUrl||'');if(url.protocol==='https:'&&['www.facebook.com','facebook.com','pt-br.facebook.com'].includes(url.hostname)&&url.pathname==='/ads/archive/render_ad/'&&/^\d+$/.test(url.searchParams.get('id')||''))snapshotUrl='https://www.facebook.com/ads/archive/render_ad/?id='+url.searchParams.get('id');}catch{}
   const ad={source,externalId,title,advertiser,body,country,countries,niche:clean(raw.niche||'Sem nicho',90),referenceUrl,status:['active','inactive'].includes(raw.status)?raw.status:'unknown',
     snapshotUrl,euReach,offerUrl:normalizeOfferUrl(raw.offerUrl||raw.landingUrl||raw.destinationUrl)||offerFromText(body),offerSource:['manual','snapshot','text','source'].includes(raw.offerSource)?raw.offerSource:'source',
     deliveryStart:date(raw.deliveryStart||raw.ad_delivery_start_time),deliveryStop:date(raw.deliveryStop||raw.ad_delivery_stop_time),
-    placements:[...new Set((Array.isArray(raw.placements)?raw.placements:[]).map(v=>clean(v,30)))].slice(0,12),variants:Math.min(100,Math.max(0,Number(raw.variants)||0))};
+    advertiserPageId:/^\d{6,25}$/.test(String(raw.advertiserPageId||''))?String(raw.advertiserPageId):'',activeAdsAt:Number.isFinite(Date.parse(raw.activeAdsAt))?new Date(raw.activeAdsAt).toISOString():null,activeAds:(()=>{const n=Number(raw.activeAds);return raw.activeAds!==undefined&&raw.activeAds!==null&&raw.activeAds!==''&&Number.isInteger(n)&&n>=0&&n<=100000?n:null;})(),placements:[...new Set((Array.isArray(raw.placements)?raw.placements:[]).map(v=>clean(v,30)))].slice(0,12),variants:Math.min(100,Math.max(0,Number(raw.variants)||0))};
   if(!body&&!referenceUrl&&!raw.title)throw new Error('Informe texto, título ou link do anúncio.');
   let isMeta=source==='meta';try{const url=new URL(referenceUrl);isMeta||=['facebook.com','www.facebook.com','pt-br.facebook.com'].includes(url.hostname)&&url.pathname.startsWith('/ads/library');}catch{}
   const canonical=externalId?(isMeta?'meta':source)+':'+externalId:referenceUrl?referenceUrl:json([title,advertiser,body,country]);
@@ -79,7 +79,7 @@ function createCreativeDb(root,{now=Date.now}={}){
         niches:Number(db.prepare('SELECT count(DISTINCT niche) n FROM ads').get().n),highScale:Number(db.prepare('SELECT count(*) n FROM ads WHERE score>=70').get().n),active:Number(db.prepare("SELECT count(*) n FROM ads WHERE json_extract(payload,'$.status')='active'").get().n)},
       niches:db.prepare('SELECT DISTINCT niche FROM ads ORDER BY niche').all().map(r=>r.niche)};
   }
-  const job=id=>{const row=db.prepare('SELECT * FROM jobs WHERE id=?').get(id);return row?{id:row.id,kind:row.kind,status:row.status,adId:read(row.payload)?.adId||null,progress:read(row.progress),createdAt:row.created_at,finishedAt:row.finished_at}:null;};
+  const job=id=>{const row=db.prepare('SELECT * FROM jobs WHERE id=?').get(id);return row?{id:row.id,kind:row.kind,status:row.status,adId:read(row.payload)?.adId||null,showcase:read(row.payload)?.showcase===true,progress:read(row.progress),createdAt:row.created_at,finishedAt:row.finished_at}:null;};
   return{folder,db,setting,stamp,upsert,importMany,detail,list,
     offerLink:(id,value,source='manual')=>{const row=db.prepare('SELECT payload FROM ads WHERE id=?').get(id);if(!row)throw new Error('Anúncio não encontrado.');const url=normalizeOfferUrl(value);if(!url)throw new Error('Informe um site público válido para a oferta.');const payload=read(row.payload);if(payload.offerSource==='manual'&&source!=='manual')return payload.offerUrl;db.prepare('UPDATE ads SET payload=? WHERE id=?').run(json({...payload,offerUrl:url,offerSource:source}),id);return url;},
     putSite:(id,value)=>db.prepare('INSERT INTO offer_sites VALUES(?,?,?) ON CONFLICT(ad_id) DO UPDATE SET result=excluded.result,updated_at=excluded.updated_at').run(id,json(value),stamp()),

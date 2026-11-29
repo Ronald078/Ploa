@@ -64,7 +64,8 @@ async function run(root=ROOT,{api,log=console.log,makeWorkspace=createWorkspaceS
   process.on('SIGINT',signal);process.on('SIGTERM',signal);process.on('SIGHUP',signal);
   const command=message=>{if(message?.type==='ploa-test-stop')signal();};
   process.on('message',command);if(process.connected)process.once('disconnect',signal);
-  const settings=source=>({...source,enabled:true,responseMode:'autonomous',keepConnected:false,debounceSeconds:5});
+  // testMode: o contato de teste entra no roteiro do chatbot mesmo sem disparo de prospecção.
+  const settings=source=>({...source,enabled:true,responseMode:'autonomous',keepConnected:false,debounceSeconds:5,testMode:true});
   const issue=message=>{if(message!==lastWarning){log(message);lastWarning=message;}};
   try{
     if(fs.existsSync(stop))fs.unlinkSync(stop);
@@ -116,22 +117,24 @@ async function run(root=ROOT,{api,log=console.log,makeWorkspace=createWorkspaceS
       connection=await api('/api/whatsapp');
       if(connection.connection!=='ready'){issue('Aguardando conexão do WhatsApp. Consulte a página IA no Ploa.');await wait(1000);continue;}
       const job=await workspace.nextDelivery();
+      // Aviso que iria para o seu WhatsApp pessoal: no teste, só aparece no registro.
+      if(job?.kind==='notify'){await workspace.ack({id:job.id,ok:true,messageId:'teste-aviso-'+job.id});log('Aviso que você receberia no WhatsApp pessoal: '+job.text);continue;}
       if(job){
         state.status='sending';state.reason='';save();
         if(job.contact!==contact)throw Error('A trava de destinatário bloqueou uma entrega fora do ensaio.');
         const before=await api('/api/workspace');if(before.settings.enabled)throw Error('A IA geral foi ativada. Encerrando o teste separado.');
-        const ids=new Set(before.jobs.map(j=>j.id)),at=Date.now();ownEchoes.push({text:job.text,at});
+        const ids=new Set(before.jobs.map(j=>j.id)),at=Date.now();ownEchoes.push({text:[job.text,job.poll?[job.poll.title,...job.poll.options.map((o,i)=>`${i+1}. ${o}`)].join('\n'):''].filter(Boolean).join('\n\n'),at});
         try{
-          await api('/api/workspace/leads/'+contact,'POST',{action:'message',text:job.text});changed=true;
+          await api('/api/workspace/leads/'+contact,'POST',{action:'message',text:job.text,...(job.poll?{poll:job.poll}:{})});changed=true;
           let delivered=false;const end=Date.now()+40000;
           while(Date.now()<end&&!stopping){
-            const snapshot=await api('/api/workspace');const actual=snapshot.jobs.find(j=>!ids.has(j.id)&&j.contact===contact&&j.text===job.text);
+            const snapshot=await api('/api/workspace');const actual=snapshot.jobs.find(j=>!ids.has(j.id)&&j.contact===contact&&(j.text||'')===(job.text||'')&&j.kind==='human');
             if(actual?.status==='sent'){ownEchoes.at(-1).at=Date.parse(actual.finishedAt)||Date.now();await workspace.ack({id:job.id,ok:true,messageId:'relay-'+actual.id});delivered=true;break;}
             if(actual&&['held','review','cancelled'].includes(actual.status))break;
             await wait(500);
           }
           if(!delivered){await workspace.ack({id:job.id,ok:false,error:'Sem confirmação de envio. Confira o WhatsApp; não haverá reenvio automático.'});issue('Envio não confirmado. Confira o WhatsApp antes de qualquer nova tentativa.');}
-          else{state.deliveries++;state.status='waiting_for_contact';state.reason='';state.lastSentAt=new Date().toISOString();save();log('Enviado: '+job.text);}
+          else{state.deliveries++;state.status='waiting_for_contact';state.reason='';state.lastSentAt=new Date().toISOString();save();log('Enviado: '+[job.text,job.poll?'[Enquete] '+job.poll.title+' · '+job.poll.options.join(' · '):''].filter(Boolean).join(' | '));}
         }catch(error){await workspace.ack({id:job.id,ok:false,error:error.message});issue(error.message);}
       }
       const currentData=workspace.read();

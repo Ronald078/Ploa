@@ -27,6 +27,7 @@
 @media(max-width:650px){.next-app .next-account-topbar{flex-wrap:wrap}.next-app .next-account-topbar .topbar-actions{width:100%;justify-content:flex-end;gap:12px}}
 @media(max-width:650px){.next-app .next-account-setup .next-operation-grid{grid-template-columns:1fr}}
 .next-app .next-operation .next-details{margin:0;background:linear-gradient(145deg,#0d2032,#07111d);border-color:#29435b}
+.next-app .next-operation :where(*) + .next-details{margin-top:14px}
 .next-app .next-operation .next-details>summary{font-weight:650;font-size:.95rem;min-height:52px;padding:14px 22px}
 .next-app .next-operation .next-details[open]>.next-details-content{padding:6px 22px 22px}
 .next-app .next-operation .next-details .next-details{margin-top:18px;background:#081725}

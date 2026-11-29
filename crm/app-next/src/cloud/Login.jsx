@@ -29,6 +29,7 @@ function Login() {
   useEffect(()=>{try{localStorage.setItem('ploa.access.remember.v1',remember?'1':'0');}catch{}},[remember]);
   const [security, setSecurity] = useState({ email2fa: false }), [capabilities, setCapabilities] = useState({ remember: false, google: false, signup: false, email2fa: false });
   const desktop=useDesktopLogin({available:capabilities.desktopLogin,onError:setError});
+  const [booted, setBooted] = useState(false), firstView = useRef(initialAccessView(location.href)).current;
   const [bootstrapAttempt, setBootstrapAttempt] = useState(0), [bootstrapFailed, setBootstrapFailed] = useState(false), [spacesFailed, setSpacesFailed] = useState(false);
   const [motion, setMotion] = useState(() => { try { return localStorage.getItem('ploa.access.motion.v1') === 'reduced' ? 'reduced' : 'system'; } catch { return 'system'; } });
   const [preferenceNotice, setPreferenceNotice] = useState('');
@@ -87,13 +88,13 @@ function Login() {
         if(requestedView==='reset')setNotice('Este link não pôde ser validado ou expirou. Solicite um novo link por esta tela e abra-o no mesmo navegador. Sua senha ainda não foi alterada.');
       }
       else if (results[1].reason.name !== 'AbortError') { setBootstrapFailed(true); setError(results[1].reason.message); }
-    }).catch(failure => { if (failure.name !== 'AbortError') setError(failure.message); }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    }).catch(failure => { if (failure.name !== 'AbortError') setError(failure.message); }).finally(() => { if (!controller.signal.aborted) { setBusy(false); setBooted(true); } });
     return () => controller.abort();
   }, [bootstrapAttempt]);
   const pageTitle=view==='profile'?(accountPage?ACCOUNT_PAGES[accountPage].title:'Escolha sua empresa'):titles[view];
   let selectedWorkspace=selected;
   if(!selectedWorkspace&&user){try{const id=preferredWorkspace(localStorage,user.id,spaces);selectedWorkspace=spaces.find(space=>space.id===id)||null;}catch{}}
-  useEffect(() => { document.title = (pageTitle || 'Sua conta') + ' · Ploa'; heading.current?.focus({ preventScroll: true }); }, [pageTitle]);
+  useEffect(() => { document.title = document.querySelector('.account-panel--splash') ? 'Ploa' : (pageTitle || 'Sua conta') + ' · Ploa'; heading.current?.focus({ preventScroll: true }); }, [pageTitle, busy, user, error]);
   async function action(work) {
     if (inFlight.current) return;
     actionSource.current=actionOrigin();setSavedNotice(null);
@@ -137,6 +138,19 @@ function Login() {
     try { localStorage.setItem('ploa.access.motion.v1', value); setPreferenceNotice('Preferência salva neste navegador.'); }
     catch { setPreferenceNotice('Preferência aplicada nesta página. O navegador não permitiu salvá-la.'); }
   }
+  // Conta lembrada: em vez de piscar a tela de login e depois a de empresas, mostra só "Abrindo o Ploa"
+  // até o painel abrir. Se algo pedir ação (sessão expirada, erro, empresa não escolhida), a tela normal aparece.
+  let autoTarget = null;
+  if (user && view === 'profile' && capabilities.localPanel && !capabilities.desktopPending && !accountRequested.current && !spacesFailed) { try { autoTarget = preferredWorkspace(localStorage, user.id, spaces); } catch {} }
+  const splash = remember && !accountPage && firstView === 'login' && !error && !bootstrapFailed && !desktop.pending && (!booted || Boolean(autoTarget));
+  if (splash) return <main className="account-layout account-splash" data-motion={motion}>
+    <section className="account-panel account-panel--splash" aria-busy="true" role="status">
+      <img src="/assets/ploa-logo-transparent.png" alt="Ploa" width="76" height="76" />
+      <h1>Abrindo o Ploa</h1>
+      <p>Preparando seu painel. Isso pode levar alguns instantes.</p>
+      <div className="account-splash-pulse" aria-hidden="true" />
+    </section>
+  </main>;
   return <main className={`account-layout${view === 'profile' && user ? ' account-layout--profile'+(accountPage?' account-layout--pages':' account-layout--onboarding') : ''}`} data-motion={motion}>
     <section className="account-brand" aria-label="Ploa"><img src="/assets/ploa-logo-transparent.png" alt="" width="64" height="64" /><span>Ploa</span><p>Sua operação, conectada.</p></section>
     <section className="account-panel" aria-busy={busy}><header className="account-panel-heading"><img className="account-panel-logo" src="/assets/ploa-logo-transparent.png" alt="Ploa" width="48" height="48" /><div><h1 ref={heading} tabIndex={-1}>{pageTitle}</h1><p>{view === 'profile' ? accountPage?ACCOUNT_PAGES[accountPage].description:'Escolha ou cadastre a empresa que deseja abrir.' : view === 'reset' ? 'Escolha uma nova senha para sua conta.' : user ? user.email : view === 'signup' ? signupComplete ? 'Cadastro confirmado. Seu acesso está pronto para entrar.' : signupPending ? 'Confirme seu e-mail para concluir o cadastro.' : 'Crie seu acesso e confirme seu e-mail.' : view === 'recover' ? 'Enviaremos um link para você definir uma nova senha.' : view === 'challenge' ? 'Mais uma etapa para proteger sua conta.' : 'Acesse com seu e-mail e sua senha.'}</p></div></header>

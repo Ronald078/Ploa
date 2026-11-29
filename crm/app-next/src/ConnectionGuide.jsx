@@ -98,7 +98,7 @@ function TokenForm({ onSaved }) {
   </form>;
 }
 
-function CloudflareForm({ onSaved }) {
+export function CloudflareForm({ onSaved }) {
   const [token, setToken] = useState(''), [busy, setBusy] = useState(false), [msg, setMsg] = useState('');
   return <form onSubmit={async (event) => { event.preventDefault(); setBusy(true); setMsg(''); try { const status = await requestJson('/api/connections/demos/cloudflare', 'POST', { apiToken: token.trim() }); setToken(''); onSaved(status); } catch (error) { setMsg(error.message); } finally { setBusy(false); } }}>
     <div className="next-operation-grid"><Field label="Token de API da Cloudflare" type="password" value={token} onChange={setToken} autoComplete="off" required minLength={30} /></div>

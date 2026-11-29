@@ -85,10 +85,25 @@ function formatOffer(offer,language,discountPercent=0,formal=false,conversation=
       'es-ES':{label:'Rango estimado',note:'Este rango no es una propuesta cerrada. El precio final depende del alcance y de los criterios aprobados por Ronald.',monthly:'Cuota mensual y costes recurrentes'},
     };
     const range=ranges[language]||ranges['pt-BR'];
+    // Mensagem para o cliente: curta e conversada. Escopo, condições e regras internas da base comercial
+    // não vão no texto (servem para a IA e para a proposta fechada).
     const format=value=>new Intl.NumberFormat(language,{style:'currency',currency:offer.currency}).format(value);
-    const lines=[`${words.quote}: ${offer.title}`,`${range.label}: ${format(offer.amount)} – ${format(offer.amountMax)}`];
-    if(offer.maintenance)lines.push(`${range.monthly}: ${offer.maintenance}`);
-    lines.push(range.note,`${words.scope}: ${offer.scope}`,`${words.terms}: ${offer.terms}`,words.question);
+    const maintenanceText=String(offer.maintenance||'');
+    const monthlyMatch=/(?:R\$|€|US\$|\$)\s?\d+(?:[.,]\d{1,2})?\s*(?:\/\s*m[eê]s|por m[eê]s|ao m[eê]s|mensais|per month|\/\s*month|al mes|por mes)/i.exec(maintenanceText);
+    const hosting=/hospedagem|alojamento|hosting|alojamiento/i.test(maintenanceText);
+    const friendly={
+      'pt-BR':{price:(a,b)=>`Pra um site como esse, o investimento fica entre ${a} e ${b}. O valor exato depende do que ele vai ter.`,monthly:m=>`Mensalidade: ${m} por mês${hosting?' (hospedagem, suporte e atualizações inclusos)':''}.`,ask:'Me conta o que não pode faltar no site que eu te passo o valor certinho?'},
+      'pt-PT':{price:(a,b)=>`Para um website como este, o investimento fica entre ${a} e ${b}. O valor exato depende do que ele vai ter.`,monthly:m=>`Mensalidade: ${m} por mês${hosting?' (alojamento, suporte e atualizações incluídos)':''}.`,ask:'Diga-me o que não pode faltar no website e eu passo-lhe o valor certo?'},
+      'en-US':{price:(a,b)=>`For a website like this, the investment is between ${a} and ${b}. The exact price depends on what it includes.`,monthly:m=>`Monthly fee: ${m} per month${hosting?' (hosting, support and updates included)':''}.`,ask:'Tell me what the website must have and I will give you the exact price.'},
+      'es-ES':{price:(a,b)=>`Para una web como esta, la inversión queda entre ${a} y ${b}. El precio exacto depende de lo que vaya a tener.`,monthly:m=>`Cuota mensual: ${m} al mes${hosting?' (alojamiento, soporte y actualizaciones incluidos)':''}.`,ask:'¿Me cuentas qué no puede faltar en la web y te paso el precio exacto?'},
+    };
+    const f=friendly[language]||friendly['pt-BR'];
+    const lines=[f.price(format(offer.amount),format(offer.amountMax))];
+    const monthlyValue=monthlyMatch?Number(monthlyMatch[0].replace(/[^\d,.]/g,'').replace(',','.')):NaN;
+    if(Number.isFinite(monthlyValue)&&monthlyValue>0)lines.push(f.monthly(format(monthlyValue)));
+    lines.push(f.ask);
+    void range;void words;
+    // Uma linha em branco entre as informações, para ficar fácil de ler no WhatsApp.
     return{text:lines.join('\n\n'),amount:null};
   }
   const amount=Math.round(offer.amount*(1-discountPercent/100)*100)/100;

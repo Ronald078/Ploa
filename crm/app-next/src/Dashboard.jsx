@@ -84,6 +84,17 @@ function Signals({ summary }) {
   return <section className="panel attention-panel"><div className="panel-heading"><div><h3>Sinais da operação</h3><p>O que realmente pede uma próxima ação.</p></div></div><div className="signal-list">{items.map(([id, title, value, detail]) => <Link key={id} attention={id} className="next-signal"><span>{title}</span><strong>{integer(value)}</strong><small>{detail}</small></Link>)}</div></section>;
 }
 
+// Resultado do resgate: mostra se as mensagens de retomada (e o desconto/mensalidade grátis) estão trazendo resposta e venda.
+function Rescue({ stats }) {
+  if (!stats?.leads) return <section className="panel ploa-section"><h3>Resgate de leads</h3><p className="ploa-note">Nenhum resgate enviado ainda. Quando o Ploa retomar conversas paradas, o resultado aparece aqui.</p></section>;
+  const names = { 1: '1º resgate', 2: '2º resgate', 3: 'Último resgate (com mensalidade grátis)' };
+  const rows = [['leads', 'Leads resgatados', stats.leads, `${integer(stats.messages)} mensagens enviadas`], ['replied', 'Voltaram a responder', stats.replied, percent(stats.replied / stats.leads * 100) + ' dos resgatados'], ['won', 'Fecharam depois do resgate', stats.won, stats.replied ? percent(stats.won / stats.replied * 100) + ' de quem respondeu' : 'sem respostas ainda']];
+  return <section className="panel ploa-section"><div className="panel-heading"><div><h3>Resgate de leads</h3><p>Conversas paradas que o Ploa retomou, e o que aconteceu depois.</p></div><Link view="ai">Ajustar resgate</Link></div>
+    <div className="signal-list">{rows.map(([id, title, value, detail]) => <div key={id} className="next-signal"><span>{title}</span><strong>{integer(value)}</strong><small>{detail}</small></div>)}</div>
+    {Object.keys(stats.byAttempt || {}).length ? <p className="ploa-note">{Object.entries(stats.byAttempt).sort(([a], [b]) => a - b).map(([n, row]) => `${names[n] || n + 'º resgate'}: ${integer(row.replied)} resposta${row.replied === 1 ? '' : 's'}, ${integer(row.won)} venda${row.won === 1 ? '' : 's'}`).join(' · ')}</p> : null}
+  </section>;
+}
+
 function Funnel({ steps = [] }) {
   return <section className="panel overview-funnel-panel"><div className="panel-heading"><div><h3>Conversão da prospecção</h3><p>Da primeira copy enviada até o cliente conquistado.</p></div><Link view="funnel">Abrir funil</Link></div><div className="funnel-preview"><ConnectedFunnel steps={steps} compact /></div></section>;
 }
@@ -104,6 +115,7 @@ export function Dashboard({ data,businessName }) {
     <Sources data={data} /><MetricCards finance={finance} currency={currency} /><Receipts key={currency + period} finance={finance} currency={currency} />
     <div className="overview-grid overview-commerce-grid"><StageValues finance={finance} currency={currency} /><Signals summary={data.dashboard.resumo} /></div>
     <Funnel steps={data.dashboard.funnel_steps} />
+    <Rescue stats={data.report.rescue} />
     <section className="panel ploa-section"><h3>Qualidade das abordagens acompanhadas</h3><p className="ploa-note">Base própria: envios com identificação da copy. Consulte o denominador antes de comparar com o histórico geral.</p><p className="ploa-note">{cohort.sent ? `${integer(cohort.humanResponses)} respostas em ${integer(cohort.sent)} contatos por variação · ${percent(cohort.responseRate)} de resposta nesta base. Envios registrados de ${dateLabel(cohort.from, true)} a ${dateLabel(cohort.to, true)}. Respostas apuradas até ${dateLabel(cohort.updatedAt, true)}.` : 'Sem abordagens identificadas. Novos envios identificados alimentarão estes indicadores.'}</p></section>
   </section>;
 }

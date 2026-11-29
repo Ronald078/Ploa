@@ -46,10 +46,13 @@ test('triagem da IA compartilha a cota e não coloca nada na fila de envio',asyn
   assert.equal(calls,1);assert.equal(f.workspace.publicSnapshot().usage.requests,1);assert.equal(f.workspace.read().jobs.length,0);
   await assert.rejects(f.workspace.classifyHistory(current),error=>error.triageBusy===true);
 });
-test('novas conversas externas seguem a IA até intervenção explícita pelo painel',async t=>{
+test('conversa iniciada pelo celular fica manual até você liberar o contato para a IA',async t=>{
   const f=workspaceFixture(t);await f.workspace.saveSettings({provider:'groq',apiKey:'fixture-not-a-real-api-key',enabled:true,dataConsent:true,freeAccountConfirmed:true,autoExternal:true});
   f.workspace.setProvider({hasKey:()=>true,close(){},generate:async()=>{throw new Error('Provedor fictício.');}});
   await f.workspace.ingest({contact:f.contact,origin:'whatsapp_external',direction:'out',actor:'human',text:'Abertura fictícia.',messageId:'external-out'});
+  assert.equal(f.workspace.read().records[f.contact].mode,'human');
+  await f.workspace.command(f.contact,{action:'mode',mode:'automatic'});
+  await f.workspace.ingest({contact:f.contact,origin:'whatsapp_external',direction:'out',actor:'human',text:'Outra mensagem minha.',messageId:'external-out-2'});
   assert.equal(f.workspace.read().records[f.contact].mode,'automatic');
   await f.workspace.ingest({contact:f.contact,direction:'in',actor:'contact',text:'Pode explicar.',messageId:'in-next',eligible:true});assert.ok(f.workspace.read().jobs.some(job=>job.status==='queued'));
   await f.workspace.command(f.contact,{action:'mode',mode:'human'});

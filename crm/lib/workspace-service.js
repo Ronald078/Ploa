@@ -23,6 +23,9 @@ const {filterText}=require('./conversation-context');
 const {credentialDirectory}=require('./runtime-paths');
 const {createCredentialStore}=require('./credential-store');
 const {requireSetup}=require('./account-setup');
+const chatbot=require('./chatbot-flow');
+const rescuePlanner=require('./rescue-planner');
+const pollText=poll=>poll?[poll.title,...poll.options.map((option,i)=>`${i+1}. ${option}`)].join('\n'):'';
 
 const DEFAULT_GUIDANCE = 'Atenda em nome de Ronald, programador e engenheiro de software. Use o idioma do cliente. Responda de forma simples e curta, com uma pergunta por vez. Consulte o histórico. Entenda a necessidade antes de propor. Não invente pesquisa, problemas, resultados, exemplos, preços ou urgência. Respeite recusas. Encaminhe exceções a Ronald.';
 const dateKey = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -34,10 +37,16 @@ const contactId = (value) => {
   return id;
 };
 const emptyWorkspace = () => ({ version: 1, settings: { enabled: false, provider: '', model: '', responseMode: 'autonomous', dataConsent: false, freeAccountConfirmed: false,business:businessDefaults(),keepConnected:null,preventSleep:false,autoExternal:true,
-  modelFallback:true,maxDailyRequests: 60, debounceSeconds: 10, guidance: DEFAULT_GUIDANCE,
+  chatbot:{enabled:false,ownerPhone:''},rescue:{...require('./rescue-planner').DEFAULTS,texts:{}},modelFallback:true,maxDailyRequests: 60, debounceSeconds: 10, guidance: DEFAULT_GUIDANCE,
   services: 'Criação e melhoria de websites para empresas. Valores e condições precisam ser definidos por Ronald.',
   examples: [], anonymousOnly: true }, records: {}, jobs: [], usage: {}, savedFilters: [], copyVersions: [] });
 
+function normalizeChatbot(raw){
+  const value=raw&&typeof raw==='object'?raw:{};
+  const ownerPhone=String(value.ownerPhone||'').replace(/\D/g,'');
+  if(ownerPhone&&!/^[1-9]\d{9,14}$/.test(ownerPhone))throw fail('Informe o seu WhatsApp com código do país e DDD, por exemplo 55 11 99999-9999.');
+  return{enabled:value.enabled===true,ownerPhone,texts:require('./chatbot-flow').normalizeTexts(value.texts)};
+}
 function createWorkspaceService(root, store, { credentialStore,neutralDefaults=false,identityRoot=root,authorize=require('./account-authorization').createAccountAuthorization() } = {}) {
   const initialWorkspace=()=>{
     const data=emptyWorkspace();
@@ -120,7 +129,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       if (!appendEvent(event)) return { duplicate: true };
       const record = recordFor(data, id);
       if (event.direction === 'out' && event.actor === 'human') {
-        const externalAutomatic=event.origin==='whatsapp_external'&&data.settings.autoExternal===true&&!record.manualOverride&&record.mode!=='human';
+        const externalAutomatic=event.origin==='whatsapp_external'&&record.aiOptIn===true&&!record.manualOverride&&record.mode!=='human';
         if(!externalAutomatic)record.mode='human';
         if(externalAutomatic)record.externalConversation=true;
         // message_create arrives after a short echo-detection delay. An opening
@@ -133,9 +142,19 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         record.lastInbound = event.messageId || event.at;
         record.lastInboundAt=event.at;
         for (const job of data.jobs) if (job.contact === id && ['queued','thinking','ready','held','draft'].includes(job.status)) job.status = 'cancelled';
-        if (raw.eligible === true && record.mode !== 'human' && data.settings.enabled && !id.endsWith('@lid')) {
+        // O número pessoal do dono recebe avisos; a resposta dele nunca abre atendimento.
+        // A IA só responde quem recebeu um disparo de prospecção do Ploa (ou já tem proposta em andamento).
+        // Conversas que você começa pelo celular (amigos, família) e quem escreve primeiro nunca recebem
+        // resposta automática, mesmo com "IA nas conversas que eu iniciar" ligado.
+        const prospected = events().some((item) => item.contact === id && item.direction === 'out' && item.text && item.actor === 'script' && Date.parse(item.at) <= Date.parse(event.at));
+        // Outras conversas só entram quando você libera o contato para a IA (botão na conversa).
+        const knownConversation = prospected || record.aiOptIn === true || data.settings.testMode === true || Boolean(record.lastQuotedOffer || record.proposals?.length);
+        // Trava: sem texto, mensagem antiga (sincronização ao conectar), contato que já recusou ou robô da empresa.
+        const guard=knownConversation&&raw.eligible===true&&record.mode!=='human'?require('./reply-guard').guardInbound({text:event.text,at:event.at,history:events().filter(item=>item.contact===id&&item.id!==event.id)}):{skip:false};
+        if(guard.skip&&guard.human){record.mode='human';record.attention={reason:guard.reason,at:new Date().toISOString(),inbound:record.lastInbound,resolvedAt:null};}
+        if (!guard.skip && raw.eligible === true && knownConversation && record.mode !== 'human' && data.settings.enabled && !id.endsWith('@lid') && id !== data.settings.chatbot?.ownerPhone) {
           data.jobs.push({ id: randomUUID(), contact: id, kind: 'ai', status: 'queued',
-            inbound: record.lastInbound, dueAt: Date.now() + data.settings.debounceSeconds * 1000, createdAt: event.at, attempts: 0 });
+            inbound: record.lastInbound, dueAt: Date.now() + (data.settings.debounceSeconds + (record.chatbot?.step === 'need' ? 20 : 0)) * 1000, createdAt: event.at, attempts: 0 });
         }
       }
       return { recorded: true };
@@ -153,6 +172,8 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     }
     return { settings: {...data.settings,model:PROVIDERS[data.settings.provider]?.model||data.settings.model}, hasKey: provider?.hasKey(data.settings.provider) || false,
       capabilities: { manualMessageIdempotency: true, nextAppRoutes: true },
+      chatbotDefaults: chatbot.defaultTexts('pt-BR'),
+      rescueDefaults: rescuePlanner.defaultRescueTexts('pt-BR'),
       runtime,modelRouting,
       keyStorage: provider?.keyStatus?.(data.settings.provider) || { saved:false, persistenceAvailable:false, error:'' },
       playbook: neutralDefaults?{version:1,rules:[],voice:null,scenarios:[]}:publicPlaybook(),
@@ -188,7 +209,9 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         modelFallback:body.modelFallback===undefined?data.settings.modelFallback:body.modelFallback===true,
         keepConnected:body.keepConnected===undefined?data.settings.keepConnected:body.keepConnected===true,
         preventSleep:body.preventSleep===undefined?data.settings.preventSleep:body.preventSleep===true,
-        autoExternal:body.autoExternal===undefined?data.settings.autoExternal:body.autoExternal===true,
+        autoExternal:false,
+        rescue:body.rescue===undefined?(data.settings.rescue||rescuePlanner.normalizeRescue({})):rescuePlanner.normalizeRescue(body.rescue,data.settings.rescue||{}),
+        chatbot:body.chatbot===undefined?(data.settings.chatbot||{enabled:false,ownerPhone:''}):{...normalizeChatbot(body.chatbot),...(body.chatbot?.texts===undefined?{texts:data.settings.chatbot?.texts||{}}:{})},
         guidance: clean(body.guidance ?? data.settings.guidance, 12000), services: clean(body.services ?? data.settings.services, 16000), anonymousOnly: true,
         debounceSeconds: Math.min(60, Math.max(5, Number(body.debounceSeconds ?? data.settings.debounceSeconds) || 10)), updatedAt:new Date().toISOString() };
       const resumed=new Set();
@@ -268,6 +291,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         case 'mode':
           record.mode = body.mode === 'human' ? 'human' : 'automatic';
           record.manualOverride=record.mode==='human';
+          record.aiOptIn=record.mode==='automatic';
           for (const job of data.jobs) if (job.contact === id && ['queued','thinking','ready','held','draft'].includes(job.status)) job.status = 'cancelled';
           break;
         case 'resolve-attention':
@@ -275,7 +299,10 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
           break;
         case 'message': {
           const text = clean(body.text, 5000);
-          if (!text) throw fail('Escreva a mensagem.');
+          // Enquete opcional (usada pelo ambiente de teste do chatbot).
+          const poll = body.poll && typeof body.poll === 'object' ? { title: clean(body.poll.title, 255), options: (Array.isArray(body.poll.options) ? body.poll.options : []).map((o) => clean(o, 100)).filter(Boolean).slice(0, 12), ...(body.poll.multiple === true ? { multiple: true } : {}) } : null;
+          if (poll && (!poll.title || poll.options.length < 2)) throw fail('Enquete inválida.');
+          if (!text && !poll) throw fail('Escreva a mensagem.');
           const requestId = clean(body.requestId, 120);
           const previous = requestId && data.jobs.find(job => job.contact === id && job.kind === 'human' && job.requestId === requestId);
           if (previous) {
@@ -286,7 +313,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
           record.mode = 'human';
           record.manualOverride=true;
           for (const job of data.jobs) if (job.contact === id && ['queued','thinking','ready','held','draft'].includes(job.status)) job.status = 'cancelled';
-          data.jobs.push({ id: randomUUID(), contact: id, text, kind: 'human', ...(requestId ? { requestId } : {}), status: 'ready', createdAt: new Date().toISOString() });
+          data.jobs.push({ id: randomUUID(), contact: id, text, kind: 'human', ...(poll ? { poll } : {}), ...(requestId ? { requestId } : {}), status: 'ready', createdAt: new Date().toISOString() });
           break;
         }
         case 'proposal': {
@@ -364,9 +391,9 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       const job = data.jobs.find((item) => item.id === candidate.id && item.status === 'ready');
       if (!job) return null;
       const lead = dashboard.leads.find((item) => item.id === job.contact);
-      if (!lead || lead.status === 'nao_contatar' || lead.vinculo_pendente || (job.kind === 'ai' && (['perdido','automatico'].includes(lead.status)||!data.settings.enabled || data.records[job.contact]?.mode === 'human' || data.records[job.contact]?.lastInbound !== job.inbound))) { job.status='cancelled'; return null; }
+      if (job.kind !== 'notify' && (!lead || lead.status === 'nao_contatar' || lead.vinculo_pendente || (job.kind === 'ai' && (['perdido','automatico'].includes(lead.status)||!data.settings.enabled || data.records[job.contact]?.mode === 'human' || data.records[job.contact]?.lastInbound !== job.inbound)))) { job.status='cancelled'; return null; }
       job.status='sending'; job.claimedAt=new Date().toISOString();
-      return {id:job.id,contact:job.contact,text:job.text,kind:job.kind};
+      return {id:job.id,contact:job.contact,text:job.text,kind:job.kind,...(job.poll?{poll:job.poll}:{})};
     });
   }
   async function ack(body) {
@@ -374,7 +401,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       const job=data.jobs.find((item)=>item.id===body.id);
       if (!job || job.status!=='sending') return;
       job.status=body.ok===true?'sent':'review';job.reason=clean(body.error,500);job.finishedAt=new Date().toISOString();
-      if(body.ok===true) appendEvent({contact:job.contact,direction:'out',text:job.text,actor:job.kind==='ai'?'ai':'human',messageId:clean(body.messageId,220)});
+      if(body.ok===true&&job.kind!=='notify') appendEvent({contact:job.contact,direction:'out',text:[job.text,pollText(job.poll)].filter(Boolean).join('\n\n'),actor:job.kind==='script'?'script':['ai','bot'].includes(job.kind)?'ai':'human',messageId:clean(body.messageId,220)});
       if(body.ok===true){
         const record=recordFor(data,job.contact);
         if(job.budgetQuestion)record.negotiationQuestion={...job.budgetQuestion,askedAt:job.finishedAt};
@@ -388,6 +415,68 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
           ...(job.offerSnapshot.pricingMode==='range'?{amountMin:job.offerSnapshot.amount}:{}),status:'quoted',quotedAt:job.finishedAt};
       }
     });
+  }
+  // Demo de sites usado pelo chatbot: reaproveita o demo publicado do lead ou gera e publica um novo.
+  let demoStore=null;
+  const demoServiceFile=path.join(root,'.ploa-local','demos-service.json');
+  function demoReady(){
+    try{return require('./demo-store').templatesAvailable()&&fs.existsSync(demoServiceFile);}catch{return false;}
+  }
+  async function demoLinkFor(lead){
+    demoStore||=require('./demo-store').createDemoStore({root,codeRoot:path.resolve(__dirname,'..','..'),
+      publishConfig:()=>{try{return JSON.parse(fs.readFileSync(demoServiceFile,'utf8'));}catch{return null;}}});
+    const existing=demoStore.list().find(demo=>demo.leadPhone===lead.id&&demo.url);
+    if(existing)return existing.url;
+    const demo=await demoStore.createFromLead(lead.id,{nome:lead.nome,categoria:lead.categoria,cidade:lead.cidade,pais:lead.pais,numero:lead.id});
+    return (await demoStore.publish(demo.slug)).url;
+  }
+  async function applyChatbot(candidate,lead,bot,context){
+    let applied=false;
+    await mutate(data=>{
+      const job=data.jobs.find(j=>j.id===candidate.id),record=recordFor(data,lead.id);
+      if(!job||job.status!=='thinking'||job.inbound!==record.lastInbound)return;
+      const at=new Date().toISOString();
+      record.chatbot={step:bot.step,at};
+      if(bot.memory){
+        record.chatbotAnswers={...(record.chatbotAnswers||{}),...bot.memory};
+        if(bot.memory.need&&!record.facts?.need)record.facts={...record.facts,need:clean(bot.memory.need,1500)};
+      }
+      job.kind='bot';job.text=bot.text||'';if(bot.poll)job.poll=bot.poll;
+      job.status=job.text||job.poll?'ready':'cancelled';job.reason='Roteiro do atendimento ('+bot.step+').'+(bot.demoError?' Demo não gerado: '+bot.demoError:'');
+      job.analysis={intent:'question',reason:job.reason,evidence:'',nextStep:'',needsReview:false,at,model:'chatbot',situation:'chatbot_'+bot.step};
+      if(bot.handoff){record.mode='human';record.attention={reason:bot.handoff,at,inbound:job.inbound,resolvedAt:null};}
+      const reason=typeof bot.handoff==='string'?bot.handoff:typeof bot.hot==='string'?bot.hot:'';
+      const owner=String(data.settings.chatbot?.ownerPhone||'').replace(/\D/g,'');
+      if(reason&&owner&&owner!==lead.id&&!record.ownerNotified?.[bot.step]){
+        record.ownerNotified={...(record.ownerNotified||{}),[bot.step]:at};
+        const answers=record.chatbotAnswers||{};
+        data.jobs.push({id:randomUUID(),contact:owner,kind:'notify',status:'ready',createdAt:at,
+          text:chatbot.ownerNotice({leadName:lead.nome,phone:lead.id,reason,need:answers.need,timing:answers.timing,lastMessage:context.latestMessage})});
+      }
+      applied=true;
+    });
+    // Funil de Leads: cada etapa do chatbot atualiza a etapa do lead (nunca rebaixa proposta, negociação ou cliente).
+    if(!applied)return;
+    const patch=chatbotLeadPatch(bot,lead);
+    if(patch)try{await store.updateLead(lead.id,patch,{source:'workspace'});}catch{}
+  }
+  const STAGE_RANK={novo:0,automatico:0,respondeu:1,qualificado:2,proposta:3,negociacao:4,ganho:5};
+  function chatbotLeadPatch(bot,lead){
+    if(['ganho','nao_contatar'].includes(lead.status))return null;
+    const steps={
+      menu:{status:'respondeu',proxima_acao:'Chatbot: aguardando a escolha no menu'},
+      demo:{status:'qualificado',proxima_acao:'Chatbot: lead recebeu o demo do site'},
+      need:{status:'qualificado',proxima_acao:'Chatbot: lead está dizendo o que o site precisa'},
+      need_other:{status:'qualificado',proxima_acao:'Chatbot: lead está descrevendo o que precisa'},
+      when:{status:'qualificado',proxima_acao:'Chatbot: lead está informando o prazo'},
+      ai:{status:'qualificado',proxima_acao:'IA conduzindo a conversa'},
+      handoff:{status:'qualificado',proxima_acao:bot.hot?'Montar e enviar a proposta (lead respondeu as perguntas)':'Responder o lead: pediu para conversar com você'},
+      closed:{status:'perdido',proxima_acao:'Lead disse "agora não" depois do demo'},
+    };
+    const patch=steps[bot.step];if(!patch)return null;
+    if(patch.status!=='perdido'&&(STAGE_RANK[lead.status]??0)>=STAGE_RANK[patch.status])return{proxima_acao:patch.proxima_acao};
+    if(patch.status==='perdido'&&(STAGE_RANK[lead.status]??0)>=3)return null;
+    return patch;
   }
   async function processAiQueue() {
     if(closed||thinking)return;
@@ -419,8 +508,34 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       for(const response of lead.respostas||[]){
         if(!history.some(e=>e.direction==='in'&&e.at===response.data&&e.text===response.texto))history.push({direction:'in',actor:'contact',text:response.texto,at:response.data});
       }
+      // Segunda trava com o histórico completo (inclui respostas antigas da planilha): recusa ou robô = não responde.
+      if(!candidate.manual){
+        const lastIn=[...history].filter(e=>e.direction==='in').sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).pop();
+        const guard=require('./reply-guard').guardInbound({text:lastIn?.text,at:lastIn?.at,history:history.filter(e=>e!==lastIn),maxAgeMs:Infinity});
+        if(guard.skip){await mutate(data=>{const job=data.jobs.find(j=>j.id===candidate.id),record=recordFor(data,candidate.contact);if(job?.status==='thinking'){job.status='held';job.reason=guard.reason;}if(guard.human){record.mode='human';record.attention={reason:guard.reason,at:new Date().toISOString(),inbound:record.lastInbound,resolvedAt:null};}});return;}
+      }
       const context=contextFor(lead,claimed.record,history,claimed.settings);
       context.automation.manualRequest=candidate.manual===true;
+      // Roteiro do chatbot: menus e escolhas resolvidos sem consultar a IA.
+      let botRepeatPoll=null;
+      if(claimed.settings.chatbot?.enabled===true&&claimed.settings.responseMode==='autonomous'&&!candidate.manual){
+        const state=claimed.record.chatbot||null;
+        const firstReply=!state&&(claimed.settings.testMode===true||!claimed.record.conversationStage&&!claimed.record.lastQuotedOffer&&history.some(e=>e.direction==='out'&&e.actor==='script'&&e.text)); // menu só depois do disparo de prospecção
+        const owner={name:neutralDefaults?(accountIdentity()?.name||'a equipe'):'Ronald',overrides:claimed.settings.chatbot?.texts||null};
+        let bot=chatbot.freeTextStep({language:context.language,latestMessage:context.latestMessage,state,owner})
+          ||chatbot.chatbotStep({language:context.language,latestMessage:context.latestMessage,business:lead.nome,state,demoAvailable:demoReady(),firstReply,owner});
+        if(bot&&!bot.aiFallback){
+          if(bot.demo){
+            try{bot={...bot,text:chatbot.demoMessage(context.language,lead.nome,await demoLinkFor(lead),owner),poll:chatbot.demoPoll(context.language,owner)};}
+            catch(error){const t=chatbot.texts(context.language,owner);bot={step:'need',text:t.noDemo,poll:{title:t.needTitle,options:t.needOptions,multiple:true},demoError:clean(error.message,300)};}
+          }
+          await applyChatbot(candidate,lead,bot,context);return;
+        }
+        if(bot?.aiFallback){
+          botRepeatPoll=state?.repeated===bot.step?null:bot.repeatPoll||null;
+          if(bot.step!==state?.step)await mutate(data=>{recordFor(data,lead.id).chatbot={step:bot.step,at:new Date().toISOString()};});
+        }
+      }
       const transition=paymentResult(claimed.settings,lead,claimed.record,context)
         ||confirmedScopeResult(claimed.settings,lead,claimed.record,context)
         ||negotiationResult(claimed.settings,lead,claimed.record,context);
@@ -511,6 +626,8 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
           if(action.action!=='handoff')job.analysis.needsReview=false;
           record.aiAnalysis.needsReview=action.status==='held';record.aiAnalysis.autonomous=true;
           record.aiAnalysis.automatic=action.status!=='held'&&Boolean(evidence)&&['interested','proposal_request'].includes(result.intent);
+          // Depois de responder fora do roteiro, reapresenta as opções do passo atual uma vez.
+          if(botRepeatPoll&&job.status==='ready'&&job.text){job.poll=botRepeatPoll;record.chatbot={...(record.chatbot||{}),repeated:record.chatbot?.step};}
           return;
         }
         // Apenas uma conversa explícita e simples pode seguir no modo automático.
@@ -591,7 +708,18 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     const followUps=leads.map(lead=>({contact:lead.id,name:lead.nome,...planFollowUp(lead,data.records[lead.id])}))
       .filter(item=>item.action).sort((a,b)=>a.priority-b.priority||a.date.localeCompare(b.date));
     const aiJobs=data.jobs.filter(job=>job.kind==='ai');
-    return{daily:[...byDay.values()].sort((a,b)=>a.day.localeCompare(b.day)),financialWindows:financialWindows(records,leads),byCurrency,runs,...analysis,
+    // Resgate: quantos leads receberam, quantos voltaram a responder (creditado à última tentativa antes da resposta) e quantos fecharam.
+    const rescue={leads:0,messages:0,replied:0,won:0,byAttempt:{}};
+    for(const lead of snapshot.leads){
+      const r=data.records[lead.id]?.rescue;if(!r?.count)continue;
+      const history=r.history?.length?r.history:[{attempt:r.count,at:r.lastAt,kind:r.kind}];
+      rescue.leads++;rescue.messages+=r.count;
+      const replyAt=Date.parse(data.records[lead.id]?.lastInboundAt||'');
+      const credited=Number.isFinite(replyAt)?[...history].reverse().find(item=>Date.parse(item.at)<replyAt):null;
+      if(credited){rescue.replied++;const row=rescue.byAttempt[credited.attempt]||={replied:0,won:0};row.replied++;if(lead.status==='ganho')row.won++;}
+      if(credited&&lead.status==='ganho')rescue.won++;
+    }
+    return{rescue,daily:[...byDay.values()].sort((a,b)=>a.day.localeCompare(b.day)),financialWindows:financialWindows(records,leads),byCurrency,runs,...analysis,
       followUps:followUps.slice(0,60),followUpCount:followUps.length,
       attention:leads.filter(lead=>data.records[lead.id]?.attention&&!data.records[lead.id].attention.resolvedAt).map(lead=>({contact:lead.id,name:lead.nome,...data.records[lead.id].attention})),
       ai:{drafts:aiJobs.filter(j=>j.status==='draft').length,approved:aiJobs.filter(j=>j.status==='approved').length,
@@ -667,7 +795,57 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     if (!provider?.hasKey(data.settings.provider) || !data.settings.dataConsent || !data.settings.freeAccountConfirmed) data.settings.enabled=false;
   }).catch((error)=>console.error('Ploa: não foi possível recuperar a fila:',error.message));
   const aiTimer=setInterval(()=>{void processAiQueue().catch(()=>{});},2000);aiTimer.unref?.();
-  return { internalToken, publicSnapshot, saveSettings, command, ingest, nextDelivery, ack, authorizeInternal,classifyHistory,
+  // Resgate de leads que responderam e sumiram (ver rescue-planner.js). Roda a cada 5 minutos.
+  let rescuing=false;
+  async function runRescue(now=new Date()){
+    if(closed||rescuing)return{sent:0,closed:0};
+    const settings=read().settings.rescue;
+    if(!settings?.enabled||!(Date.now()-workerSeenAt<15000))return{sent:0,closed:0};
+    if(require('./number-guard').createNumberGuard(root).active())return{sent:0,closed:0};
+    rescuing=true;let sent=0,closedCount=0;
+    try{
+      const leads=(await store.getDashboard()).leads,all=events(),day=dateKey();
+      for(const lead of leads){
+        const data=read(),record=data.records[lead.id]||{};
+        if(data.jobs.some(j=>j.contact===lead.id&&['queued','thinking','ready','sending','draft','held'].includes(j.status)))continue;
+        if(lead.id===data.settings.chatbot?.ownerPhone)continue;
+        const plan=rescuePlanner.planRescue({lead,record,events:all,settings:data.settings.rescue,now,offers:require('./commercial-policy').eligibleOffers(data.settings.business,lead)});
+        if(!plan)continue;
+        if(plan.action==='close'){
+          await mutate(d=>{const r=recordFor(d,lead.id);r.rescue={...(r.rescue||{}),closedAt:now.toISOString()};});
+          try{await store.updateLead(lead.id,{status:'perdido',proxima_acao:'Sem resposta depois de 2 resgates'},{source:'workspace'});closedCount++;}catch{}
+          continue;
+        }
+        const queued=await mutate(d=>{
+          const log=d.rescueLog||={};if((log[day]||0)>=d.settings.rescue.dailyLimit)return false;
+          log[day]=(log[day]||0)+1;for(const key of Object.keys(log))if(key<day)delete log[key];
+          const r=recordFor(d,lead.id),previous=plan.attempt===1?[]:(r.rescue?.history||[]);r.rescue={count:plan.attempt,lastAt:now.toISOString(),kind:plan.kind,history:[...previous,{attempt:plan.attempt,at:now.toISOString(),kind:plan.kind}].slice(-5)};
+          d.jobs.push({id:randomUUID(),contact:lead.id,kind:'bot',rescue:plan.attempt,status:'ready',text:plan.text,createdAt:now.toISOString(),reason:`Resgate ${plan.attempt} (${plan.kind}).`});
+          return true;
+        });
+        if(!queued)break;
+        sent++;
+        try{await store.updateLead(lead.id,{proxima_acao:plan.attempt===1?'Resgate 1 enviado: aguardando resposta':'Último resgate enviado: aguardando resposta'},{source:'workspace'});}catch{}
+      }
+    }finally{rescuing=false;}
+    return{sent,closed:closedCount};
+  }
+  const rescueTimer=setInterval(()=>{void runRescue().catch(()=>{});},5*60000);rescueTimer.unref?.();
+  // Aviso para o WhatsApp pessoal do dono (o número de "avisos" do chatbot). Não repete o mesmo assunto (key) em 7 dias.
+  async function notifyOwner({text,key}={}){
+    const body=clean(text,1500);if(!body)return{queued:false,reason:'empty'};
+    return mutate(data=>{
+      const owner=String(data.settings.chatbot?.ownerPhone||'').replace(/\D/g,'');
+      if(!owner)return{queued:false,reason:'no_owner'};
+      const at=new Date().toISOString(),sent=data.ownerAlerts||{};
+      for(const [k,v] of Object.entries(sent))if(Date.now()-Date.parse(v)>7*86400000)delete sent[k];
+      if(key&&sent[key])return{queued:false,reason:'recent'};
+      if(key)sent[key]=at;data.ownerAlerts=sent;
+      data.jobs.push({id:randomUUID(),contact:owner,kind:'notify',status:'ready',createdAt:at,text:body});
+      return{queued:true};
+    });
+  }
+  return { internalToken, runRescue, publicSnapshot, notifyOwner, saveSettings, command, ingest, nextDelivery, ack, authorizeInternal,classifyHistory,
     analyzeCreative:(input,options)=>creativeCall('analysis',input,options),transcribeCreative:(bytes,signal)=>creativeCall('audio',bytes,{signal}),
     reports, saveRun, control, exportBackup, restoreBackup, events, read, mutate, appendEvent, recordFor,
     workerConnected:()=>Date.now()-workerSeenAt<15000,
@@ -677,7 +855,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     removeExample: (id)=>mutate((data)=>{data.settings.examples=data.settings.examples.filter((item)=>item.id!==id);}),
     saveCopyVersion: (settings)=>mutate((data)=>{data.copyVersions=[...(data.copyVersions||[]),{id:randomUUID(),at:new Date().toISOString(),settings}].slice(-20);}),
     getCopyVersion: (id)=>read().copyVersions?.find((item)=>item.id===id)?.settings,
-    close: ()=>{closed=true;clearInterval(aiTimer);provider?.close?.();},
+    close: ()=>{closed=true;clearInterval(aiTimer);clearInterval(rescueTimer);provider?.close?.();},
   };
 }
 module.exports={createWorkspaceService};

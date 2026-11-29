@@ -61,7 +61,7 @@ test('requisito sem evidência, fator repetido e condição comercial não viram
 });
 test('sem confirmação, faixa é estimativa e não permite proposta ou desconto',()=>{
   const b=business(),ctx=context('Quanto custa?'),quote=decideAutonomous(result('quote','Quanto custa?'),{business:b},lead,{},ctx);
-  assert.equal(quote.amount,null);assert.match(quote.text,/Faixa estimada/);
+  assert.equal(quote.amount,null);assert.match(quote.text,/investimento fica entre/);assert.doesNotMatch(quote.text,/Condições|Inclui:|Esta faixa/);
   assert.equal(decideAutonomous(result('proposal','Quanto custa?'),{business:b},lead,{},ctx).status,'held');
   assert.equal(decideAutonomous({...result('quote','Quanto custa?'),decision:{...result().decision,discountPercent:10}},{business:b},lead,{},ctx).status,'held');
 });

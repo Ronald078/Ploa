@@ -8,7 +8,9 @@ function workspaceFixture(t,{text='Olá, tudo bem?',at='2026-10-23T12:00:00.000Z
   const root=temporaryRoot(t),contact='5511999999999';
   fs.writeFileSync(path.join(root,'leads.json'),JSON.stringify({[contact]:{numero:contact,nome:'Empresa fictícia',status:'frio',primeiro_contato:'2026-10-22T12:00:00.000Z',ultima_resposta:at,respostas_recebidas:1}}));
   fs.writeFileSync(path.join(root,'respostas_recebidas.json'),JSON.stringify([{numero:contact,texto:text,data:at,mensagemId:'fixture-in'}]));
-  fs.writeFileSync(path.join(root,'ploa_conversas.jsonl'),JSON.stringify({contact,direction:'in',actor:'contact',text,at,messageId:'fixture-in'})+'\n');
+  // A IA só atende quem já recebeu mensagem nossa: a conversa começa com o primeiro contato.
+  const opening={contact,direction:'out',actor:'script',text:'Olá! Tudo bem? Vi o seu negócio e queria conversar sobre o site.',at:'2026-10-22T12:00:00.000Z',messageId:'fixture-out'};
+  fs.writeFileSync(path.join(root,'ploa_conversas.jsonl'),JSON.stringify(opening)+'\n'+JSON.stringify({contact,direction:'in',actor:'contact',text,at,messageId:'fixture-in'})+'\n');
   if(manual)fs.writeFileSync(path.join(root,'crm_dados.json'),JSON.stringify({versao:1,leads:{[contact]:{classificacao_modo:'manual',status:'proposta'}}}));
   const store=createCrmStore(root),workspace=createWorkspaceService(root,store,{credentialStore:{available:true,load:()=>({}),save(){}}});
   t.after(()=>workspace.close());return{root,contact,store,workspace};

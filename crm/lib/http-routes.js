@@ -293,6 +293,17 @@ function createRequestHandler({
       if (await handleDemoRoute(request, response, pathname)) return;
     }
 
+    // Envio avulso: número colado no painel recebe a primeira mensagem pelo WhatsApp conectado.
+    if (pathname === '/api/avulsos' || pathname.startsWith('/api/avulsos/')) {
+      if(!PROJECT_ROOT)throw Object.assign(new Error('Envio avulso indisponível nesta instalação.'),{statusCode:503});
+      const avulsos=require('./manual-leads').createManualLeads(PROJECT_ROOT);
+      if (request.method === 'GET' && pathname === '/api/avulsos') { sendJson(response, 200, { items: avulsos.list().slice(0, 50) }); return; }
+      if(!requestIsLocalAndSameOrigin(request)){sendJson(response,403,{erro:'Origem da atualização não permitida.'});return;}
+      if (request.method === 'POST' && pathname === '/api/avulsos') { sendJson(response, 200, { item: avulsos.add(await readJsonBody(request, 4 * 1024)) }); return; }
+      const one = /^\/api\/avulsos\/([0-9a-f-]{36})$/.exec(pathname);
+      if (request.method === 'DELETE' && one) { avulsos.remove(one[1]); sendJson(response, 200, { ok: true }); return; }
+    }
+
     if (request.method === 'GET' && pathname === '/api/settings') {
       sendJson(response, 200, operationSettingsSnapshot(await readOperationSettings(PROJECT_ROOT)));
       return;

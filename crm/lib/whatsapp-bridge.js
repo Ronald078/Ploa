@@ -84,6 +84,29 @@ function createWhatsAppBridge(root, { independent = false } = {}) {
     });
     return message;
   }
+  // Menu do chatbot como enquete (opções clicáveis). Se o WhatsApp recusar a enquete,
+  // manda as mesmas opções numeradas em texto, que o chatbot também entende.
+  async function resolveOwnerChat(client, number) {
+    const digits = String(number).replace(/\D/g, '');
+    const candidates = [digits];
+    const br = /^55(\d{2})(9?)(\d{8})$/.exec(digits);
+    if (br) candidates.push(`55${br[1]}${br[2] ? '' : '9'}${br[3]}`);
+    for (const candidate of candidates) {
+      try { const id = await client.getNumberId(candidate); if (id?._serialized) return id._serialized; } catch {}
+    }
+    throw new Error('Não encontrei o seu WhatsApp pessoal para mandar o aviso. Confira o número nas configurações do atendimento.');
+  }
+  async function sendPoll(client, send, job) {
+    const chatId = job.contact + '@c.us';
+    const asText = [job.poll.title, ...job.poll.options.map((option, i) => `${i + 1}. ${option}`)].join('\n');
+    try {
+      const { Poll } = require('whatsapp-web.js');
+      return await trackSend(chatId, job.poll.title, () => client.sendMessage(chatId, new Poll(job.poll.title, job.poll.options, { allowMultipleAnswers: job.poll.multiple === true })));
+    } catch (error) {
+      warn(error);
+      return send(chatId, asText);
+    }
+  }
   function start(client, isReady, send) {
     if (!enabled) return;
     sessionStartedAt=Math.floor(Date.now()/1000);
@@ -120,7 +143,13 @@ function createWhatsAppBridge(root, { independent = false } = {}) {
         let message;
         try {
           deliveryActor = job.kind;
-          message = await send(job.contact + '@c.us', job.text);
+          // Aviso para o dono: o número digitado pode ter o 9 a mais ou a menos (Brasil);
+          // pergunta ao WhatsApp qual é o ID certo antes de enviar.
+          if (job.kind === 'notify') {
+            const resolved = await resolveOwnerChat(client, job.contact);
+            message = await trackSend(resolved, job.text, () => client.sendMessage(resolved, job.text));
+          } else if (job.text) message = await send(job.contact + '@c.us', job.text);
+          if (job.poll) message = (await sendPoll(client, send, job)) || message;
         } catch (error) {
           await request('ack', { id: job.id, ok: false, error: error.message });
           return;

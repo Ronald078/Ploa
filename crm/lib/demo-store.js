@@ -16,7 +16,7 @@ const renderDemo = (...a) => sites().renderDemo(...a);
 const slugify = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'empresa';
 
 const FILE = 'demos.json';
-const DEMOS_ORIGIN = 'https://ploa-demos.prospeccao-de-leads.workers.dev';
+const DEMOS_ORIGIN = 'https://site-demonstracao.ronaldsites.workers.dev';
 const EDITABLE = ['name', 'city', 'address', 'phone', 'instagram', 'facebook', 'style', 'locale'];
 
 function readAll(root) {
@@ -100,9 +100,10 @@ function createDemoStore({ root, codeRoot = root, publishConfig = () => null, fe
     candidates: (limit) => listCandidates(root, readAll(root), limit),
     list: () => Object.values(readAll(root)).sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt))),
     get: (slug) => readAll(root)[slug] || null,
-    async createFromLead(phone) {
+    // fallback: dados do lead no CRM, para quem ainda não está na planilha (ex.: contato de teste).
+    async createFromLead(phone, fallback = null) {
       sites();
-      const row = await findLeadRow(root, codeRoot, phone);
+      const row = await findLeadRow(root, codeRoot, phone).catch(() => null) || fallback;
       if (!row) throw fail('Lead não encontrado na planilha de contatos.', 404);
       const data = demoFromLead(row);
       if (!data) throw fail('Ainda não há modelo de demo para a categoria deste lead.', 422);
@@ -134,7 +135,7 @@ function createDemoStore({ root, codeRoot = root, publishConfig = () => null, fe
         body: JSON.stringify(data),
       });
       if (!response.ok) throw fail('O serviço de demos recusou a publicação.', 502);
-      all[slug] = { ...data, publishedAt: new Date().toISOString(), url: `${config.origin}/demo/${encodeURIComponent(slug)}` };
+      all[slug] = { ...data, publishedAt: new Date().toISOString(), url: `${config.origin}/${encodeURIComponent(slug)}` };
       writeAll(root, all);
       return all[slug];
     },

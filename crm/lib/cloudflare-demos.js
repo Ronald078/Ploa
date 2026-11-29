@@ -7,8 +7,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const API = 'https://api.cloudflare.com/client/v4';
-const SCRIPT_DEFAULT = 'ploa-demos';
-const BUNDLE = path.join(__dirname, '..', 'demos-worker', 'worker.bundle.js');
+const SCRIPT_DEFAULT = 'site-demonstracao';
+const OWNER_BUNDLE = path.join(__dirname, '..', 'demos-worker', 'worker.bundle.js');
+// Sem os modelos do dono (instalação de outra empresa), sobe o serviço só de páginas.
+const PAGES_WORKER = path.join(__dirname, '..', 'pages-worker', 'worker.js');
+const BUNDLE = fs.existsSync(OWNER_BUNDLE) ? OWNER_BUNDLE : PAGES_WORKER;
 
 function fail(message, statusCode = 400) { return Object.assign(new Error(message), { statusCode }); }
 
@@ -77,4 +80,4 @@ async function setupCloudflareDemos({ apiToken, accountId = '', script: SCRIPT =
   return { provider: 'cloudflare', origin, token: secret, accountId: account.id, live, configuredAt: new Date().toISOString() };
 }
 
-module.exports = { setupCloudflareDemos, BUNDLE };
+module.exports = { setupCloudflareDemos, BUNDLE, PAGES_WORKER };

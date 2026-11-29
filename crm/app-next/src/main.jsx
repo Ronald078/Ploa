@@ -1,4 +1,4 @@
-import { AdsGate } from './AdsGate.jsx';
+import { AdsPage } from './AdsPage.jsx';
 import React, { useEffect,useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useDashboard } from './api.js';
@@ -43,7 +43,7 @@ function App() {
     {account.error?<div className="next-error" role="alert">{account.error}<button className="button" onClick={account.refresh}>Tentar novamente</button></div>:null}
     {account.data?.setup?.required?<AccountSetup context={account.data} refresh={refresh}/>:null}
     {error ? <div className="next-error" role="alert"><strong>{error}</strong><p>{data ? 'Mostrando a última leitura disponível.' : 'Confira se o Ploa está aberto e tente atualizar novamente.'}</p></div> : null}
-    <div ref={page} className="next-view-stage" aria-busy={busy&&!data}>{data ? route.view === 'agenda' ? <Agenda data={data} refresh={refresh}/> : route.view === 'anuncios' ? <AdsGate/> : route.view === 'ai' ? <Ai data={data} refresh={refresh} /> : route.view === 'search' ? <Search data={data} refresh={refresh} /> : route.view === 'messages' ? <Messages data={data} refresh={refresh} /> : route.view === 'copies' ? <Copies data={data} refresh={refresh} /> : route.view === 'funnel' ? <Funnel data={data} /> : route.view === 'leads' ? <Leads data={data} routeSearch={route.search} refresh={refresh} /> : <Dashboard data={data} businessName={account.data?.account?.businessName} /> : null}</div>
+    <div ref={page} className="next-view-stage" aria-busy={busy&&!data}>{data ? route.view === 'agenda' ? <Agenda data={data} refresh={refresh}/> : route.view === 'anuncios' ? <AdsPage/> : route.view === 'ai' ? <Ai data={data} refresh={refresh} /> : route.view === 'search' ? <Search data={data} refresh={refresh} /> : route.view === 'messages' ? <Messages data={data} refresh={refresh} /> : route.view === 'copies' ? <Copies data={data} refresh={refresh} /> : route.view === 'funnel' ? <Funnel data={data} /> : route.view === 'leads' ? <Leads data={data} routeSearch={route.search} refresh={refresh} /> : <Dashboard data={data} businessName={account.data?.account?.businessName} /> : null}</div>
   </Shell></OperatorContext.Provider>;
 }
 

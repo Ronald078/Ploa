@@ -21,7 +21,7 @@ function createAiTestManager({root,codeRoot=root,port,workspace,store,getWhatsap
     const jobs=data.jobs||[],latest=jobs.filter(j=>j.kind==='ai').at(-1),lastSent=[...jobs].reverse().find(j=>j.status==='sent');
     const runtime=describeAiRuntime(data,{hasKey:settings.hasKey,workerConnected:whatsapp.connection==='ready',thinking:latest?.status==='thinking'});
     const today=new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}),usage=data.usage?.[today]||{requests:0};
-    const status=running?(stopping?'stopping':!fresh?'starting':record.mode==='human'?(record.autoClosed?'closed':'manual'):state.status||'starting'):(lastError||state.status==='error'?'error':'stopped');
+    const status=running?(stopping?'stopping':!fresh?'starting':record.mode==='human'?(record.autoClosed?'closed':record.chatbot?.step==='handoff'?'handoff':'manual'):state.status||'starting'):(lastError||state.status==='error'?'error':'stopped');
     let messages=[];if(config.contact)try{messages=uniqueConversationEvents(productionEvents(root,config.contact)).filter(e=>['in','out'].includes(e.direction)&&e.text).slice(-40).map(e=>({id:e.id||e.messageId,direction:e.direction,text:e.text,at:e.at}));}catch{}
     const elapsed=lastSent?Math.max(0,Date.parse(lastSent.finishedAt)-Date.parse(lastSent.createdAt)):null;
     return {running,status,contact:{name:config.name||'Contato não configurado',ending:config.contact?.slice(-4)||''},
@@ -35,7 +35,7 @@ function createAiTestManager({root,codeRoot=root,port,workspace,store,getWhatsap
         sharedToday:Object.values(settings.tokenUsage?.sources||{}).reduce((sum,item)=>sum+(Number(item.today?.total)||0),0)}:null,
       reason:lastError||(['awaiting_review','error','ignored_bot'].includes(status)?state.reason||latest?.reason||'':''),
       metrics:{sent:fresh?state.deliveries||0:0,requests:usage.requests||0,limit:data.settings?.maxDailyRequests||settings.settings.maxDailyRequests,
-        lastResponseMs:Number.isFinite(elapsed)?elapsed:null,stage:record.conversationStage||'discovery',
+        lastResponseMs:Number.isFinite(elapsed)?elapsed:null,stage:record.conversationStage||'discovery',chatbotStep:record.chatbot?.step||'',
         timing:lastSent?{queueMs:lastSent.timing?.queueMs||0,quotaWaitMs:lastSent.timing?.quotaWaitMs||0,
           generationMs:lastSent.timing?.generationMs||0,deliveryMs:Math.max(0,Date.parse(lastSent.finishedAt)-Date.parse(lastSent.generatedAt))}:null},
       startedAt:fresh?state.startedAt:null,lastSentAt:lastSent?.finishedAt||null,messages,

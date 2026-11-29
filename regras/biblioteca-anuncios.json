@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "cardId": "Identificação da biblioteca|Library ID",
+  "sponsored": "Patrocinado|Sponsored",
+  "total": [
+    "~?\\s*([\\d.,]+)\\s*(mil)?\\s*resultados?\\b",
+    "~?\\s*([\\d.,]+)\\s*(K)?\\s*results?\\b"
+  ],
+  "start": "Veiculação iniciada em|Started running on",
+  "noAds": "Nenhum anúncio|No ads match",
+  "details": "Ver detalhes do anúncio|See ad details",
+  "about": "Sobre o anunciante|About the advertiser",
+  "pageIdLabel": "Identificação|ID",
+  "versions": "(\\d+)\\s+(?:anúncios usam|ads use)",
+  "multiVersions": "várias versões|multiple versions",
+  "active": "Ativo|Active",
+  "close": "Fechar|Close"
+}

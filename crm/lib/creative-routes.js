@@ -41,12 +41,17 @@ async function handleCreativeRoute({request,response,pathname,url,getMiner,sendJ
   if(ad&&method==='DELETE'){sendJson(response,200,miner.remove(ad[1]));return true;}
   if(!['POST','PUT'].includes(method)){sendJson(response,404,{erro:'Rota não encontrada.'});return true;}
   if(!String(request.headers['content-type']||'').startsWith('application/json')){sendJson(response,415,{erro:'Envie JSON.'});return true;}
-  const body=await readJsonBody(request,pathname===base+'/upload'?30*1024*1024:material?12*1024*1024:8*1024*1024);
+  const body=await readJsonBody(request,[base+'/upload',base+'/import-upload'].includes(pathname)?30*1024*1024:material?12*1024*1024:8*1024*1024);
   if(!body||typeof body!=='object'||Array.isArray(body))throw new Error('Envie um objeto JSON válido.');
   if(material&&method==='PUT'){sendJson(response,200,{materials:await miner.saveMaterial(material[1],Number(material[2]),body)});return true;}
   if(ad&&method==='PUT'){sendJson(response,200,body.favorite!==undefined?miner.favorite(ad[1],body.favorite===true):miner.edit(ad[1],body));return true;}
   if(site&&method==='PUT'){sendJson(response,200,site[2]==='link'?{offerUrl:miner.siteLink(site[1],body.url,'manual')}:miner.editSite(site[1],body));return true;}
   if(method==='PUT'&&pathname===base+'/settings'){sendJson(response,200,miner.saveSettings(body));return true;}
+  const publish=pathname.match(/^\/api\/creative-miner\/ads\/([a-f0-9-]{36})\/site\/publish$/i);
+  if(method==='POST'&&publish){sendJson(response,200,await miner.publishSite(publish[1],{name:typeof body.name==='string'?body.name:undefined}));return true;}
+  if(method==='POST'&&pathname===base+'/refresh-active'){sendJson(response,200,await miner.refreshActiveAds({max:5}));return true;}
+  if(method==='POST'&&pathname===base+'/import-link'){sendJson(response,201,await miner.importLink(body));return true;}
+  if(method==='POST'&&pathname===base+'/import-upload'){sendJson(response,201,miner.importUpload(body));return true;}
   if(method==='POST'&&pathname===base+'/import'){sendJson(response,200,miner.importData(body));return true;}
   if(method==='POST'&&pathname===base+'/upload'){sendJson(response,201,miner.upload(body.adId,body.base64));return true;}
   if(method==='POST'&&pathname===base+'/jobs'){sendJson(response,202,miner.enqueue(body.kind,body));return true;}

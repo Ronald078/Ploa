@@ -14,7 +14,7 @@ function createCreativeSite({db,meta,workspace,reader=createSiteReader()}){
   if(signal?.aborted)throw new Error('Análise do site cancelada.');if(db.detail(id)?.offerUrl!==url)throw new Error('O endereço da oferta mudou durante a análise.');
   const current=db.detail(id).site||{};db.putSite(id,{...current,sourceUrl:url,source,analysis,analysisAt:db.stamp()});return db.detail(id).site;
  }
- async function model(id,payload,{signal,onProgress=()=>{},businessContext=''}={}){const config=settings(payload);if(!businessContext.trim())throw new Error('Descreva sua oferta em Conexão da Meta e contexto para adaptação antes de modelar o site.');
+ async function model(id,payload,{signal,onProgress=()=>{},businessContext=''}={}){const config=settings(payload);if(!businessContext.trim())throw new Error('Descreva o seu negócio em "Sobre o seu negócio", na tela Anúncios, antes de modelar a página.');
   let ad=db.detail(id);if(!ad)throw new Error('Anúncio não encontrado.');let site=ad.site;
   if(!site?.analysis||site.sourceUrl!==ad.offerUrl)site=await analyze(id,{signal,onProgress,country:config.country,businessContext});
   onProgress({stage:'Criando a página própria com sua oferta'});const result=await workspace.analyzeCreative({mode:'production',stage:'site_plan',country:config.country,businessContext,content:'',reference:site.analysis},{signal});const page=production.validate('site_plan',result);

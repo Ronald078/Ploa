@@ -91,3 +91,15 @@ form{display:grid;gap:20px;min-width:0}label{display:grid;gap:9px;font-size:.88r
 .account-page-content .account-security p{margin:0 0 18px}
 @media(max-width:720px){.account-page-content{grid-template-columns:minmax(0,1fr);gap:14px}.account-page-toolbar{align-items:stretch;gap:12px}.account-page-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:6px}.account-page-nav a{padding:10px 6px;font-size:.76rem;overflow-wrap:anywhere}.account-page-toolbar>button{width:100%}.account-page-content>.account-section{padding:18px 16px}.account-page-content .account-actions button{flex:1 1 160px}}
 @media(max-width:480px){.account-page-content .account-module-list{grid-template-columns:minmax(0,1fr)}}
+
+/* Abertura direta para contas lembradas: mesmo visual da tela "Abrindo o Ploa" do aplicativo. */
+.account-splash{max-width:none;place-items:center;align-content:center;background:radial-gradient(ellipse at 50% 30%,#10293e,transparent 65%)}
+.account-panel--splash{width:min(390px,calc(100% - 48px));text-align:center;background:none;border:0;box-shadow:none;padding:40px 0;animation:none}
+.account-panel--splash img{width:76px;height:76px;object-fit:contain;margin:0 auto 22px;display:block}
+.account-panel--splash h1{margin:0 0 12px;font-size:26px;font-weight:600}
+.account-panel--splash p{color:#b0c2d6;line-height:1.6;font-size:15px;margin:0}
+.account-splash-pulse{width:100px;height:3px;background:#18354d;margin:24px auto;border-radius:8px;overflow:hidden}
+.account-splash-pulse::after{content:'';display:block;height:100%;width:42%;background:#8bc3ff;animation:ploa-splash 1.3s ease-in-out infinite alternate}
+@keyframes ploa-splash{to{transform:translateX(138%)}}
+@media(prefers-reduced-motion:reduce){.account-splash-pulse::after{animation:none;width:100%}}
+.account-layout[data-motion=reduced] .account-splash-pulse::after{animation:none;width:100%}

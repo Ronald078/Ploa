@@ -1,5 +1,5 @@
 'use strict';
-const ORIGIN='https://ploa-contas.prospeccao-de-leads.workers.dev';
+const ORIGIN='https://ploa-contas.ronaldsites.workers.dev';
 const CONTROLLER='Ronald Toledo Santiago';
 const CONTACT='contato.ploa@gmail.com';
 // Publication is deliberately separate from the local, reviewable draft.

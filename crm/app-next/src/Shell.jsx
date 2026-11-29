@@ -7,7 +7,7 @@ import {SidebarAccount} from './SidebarAccount.jsx';
 const groups = [
   ['Análise', [['overview', 'Dashboard', 'Resultado e prioridades'], ['funnel', 'Funil', 'Etapas e conversão'], ['leads', 'Leads', 'Fila e acompanhamento']]],
   ['Operação', [['search', 'Buscar leads', 'Coleta no OpenStreetMap'], ['messages', 'Mensagens', 'Progresso dos envios'], ['ai', 'IA', 'Atendimento e orientações'], ['copies', 'Copys', 'Mensagens por país e categoria']]],
-  ['Laboratório', [['ads', 'Anúncios', 'Mineração de criativos']]],
+  ['Laboratório', [['anuncios', 'Anúncios', 'Mineração de criativos']]],
 ];
 const readCollapsed = () => { try { return localStorage.getItem('ploa-collapsed') === 'true'; } catch { return false; } };
 const titles = Object.fromEntries(groups.flatMap(([,items]) => items.map(([id,title,description]) => [id,{title,description}])));

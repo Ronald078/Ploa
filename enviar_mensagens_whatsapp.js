@@ -1826,6 +1826,22 @@ client.on('message', (msg) => {
   });
 });
 
+// Toque numa opção de enquete enviada pelo chatbot: vira uma resposta com o texto da opção.
+client.on('vote_update', (voto) => {
+  // Enquete de várias escolhas: todas as opções marcadas vão juntas ("A + B").
+  const opcao = (voto?.selectedOptions || []).map(item => item?.name).filter(Boolean).join(' + ');
+  if (!opcao || !voto.parentMessage?.fromMe || !voto.voter) return;
+  const pseudoMensagem = {
+    from: String(voto.voter),
+    fromMe: false,
+    body: String(opcao),
+    timestamp: Math.floor(Number(voto.interractedAtTs || Date.now()) / 1000),
+    id: { _serialized: `voto_${voto.parentMessage?.id?._serialized || ''}_${voto.interractedAtTs || ''}` },
+    getContact: () => client.getContactById(String(voto.voter)),
+  };
+  void processarMensagemRecebida(pseudoMensagem).catch(erro => registrarErroEventoMensagem(pseudoMensagem, erro));
+});
+
 let reinicializacaoEmAndamento = false;
 let sequenciaExecucoesDeEnvio = 0;
 let execucaoDeEnvioAtivaId = null;
@@ -2263,6 +2279,62 @@ async function executarFilaAoFicarPronto() {
     }
   }
 }
+
+// Envio avulso: números colados no painel (ex.: empresa achada no Instagram) recebem a primeira
+// mensagem com a copy pronta, um de cada vez, com o mesmo cuidado dos disparos.
+const enviosAvulsos = require('./crm/lib/manual-leads').createManualLeads(PASTA_DO_SCRIPT);
+let envioAvulsoEmAndamento = false, proximoEnvioAvulsoEm = 0;
+async function processarEnvioAvulso() {
+  if (envioAvulsoEmAndamento || !whatsappPronto || encerrandoPeloPainel || execucaoDeEnvioAtivaId !== null) return;
+  if (Date.now() < proximoEnvioAvulsoEm) return;
+  const item = enviosAvulsos.next();
+  if (!item) return;
+  envioAvulsoEmAndamento = true;
+  try {
+    let numero = item.numero;
+    if (guardaNumero.active()) { enviosAvulsos.update(item.id, { aviso: 'Pausado hoje por alerta de denúncia. Envia amanhã.' }); return; }
+    if (bloqueados.has(numero)) { enviosAvulsos.update(item.id, { status: 'bloqueado', aviso: 'Esse número pediu para não receber mensagens.' }); return; }
+    if (enviados.has(numero)) { enviosAvulsos.update(item.id, { status: 'ja_enviado', aviso: 'Esse número já recebeu a primeira mensagem antes.' }); return; }
+    const contadorDiario = carregarContadorDiario();
+    LIMITE_DIARIO_ENVIOS = limiteDiarioEfetivo();
+    if (reachedDailyLimit(LIMITE_DIARIO_ENVIOS, contadorDiario.enviados)) { enviosAvulsos.update(item.id, { aviso: 'Limite do dia atingido. Envia amanhã.' }); return; }
+    const contato = { numero, nome: item.nome, categoria: item.categoria, pais: item.pais, cidade: item.cidade };
+    const texto = mensagemAleatoria(contato);
+    if (!texto) { enviosAvulsos.update(item.id, { status: 'sem_copy', aviso: `Não há copy para ${item.pais}. Cadastre em Copys.` }); return; }
+    enviosAvulsos.update(item.id, { status: 'enviando', aviso: '' });
+    // Confere no WhatsApp se o número existe (no Brasil, com ou sem o 9 da frente).
+    const br = /^55(\d{2})(9?)(\d{8})$/.exec(numero);
+    let chatId = null;
+    for (const candidato of [numero, ...(br ? [`55${br[1]}${br[2] ? '' : '9'}${br[3]}`] : [])]) {
+      try { const id = await client.getNumberId(candidato); if (id?._serialized) { chatId = id._serialized; break; } } catch {}
+    }
+    if (!chatId) { enviosAvulsos.update(item.id, { status: 'erro', aviso: 'Esse número não tem WhatsApp. Confira o número.' }); return; }
+    // Usa o número como o WhatsApp registra, para a conversa e o lead ficarem no mesmo contato.
+    numero = chatId.replace(/@c\.us$/, '');
+    if (enviados.has(numero) || bloqueados.has(numero)) { enviosAvulsos.update(item.id, { status: enviados.has(numero) ? 'ja_enviado' : 'bloqueado', aviso: '' }); return; }
+    contato.numero = numero;
+    await simularDigitacao(chatId);
+    const mensagem = await enviarComRecuperacaoNoLid(chatId, texto, null);
+    const confirmacao = confirmacaoEnvios.receipt(mensagem);
+    if (!confirmacao || confirmacao.ack < 1) throw new Error('O WhatsApp não confirmou o envio. Confira no celular antes de tentar de novo.');
+    diarioEnvios.confirm(numero, contadorDiario, { runId: 'avulso-' + item.id, receipt: confirmacao });
+    void pontePloa.event({ contact: numero, direction: 'note', actor: 'script', kind: 'copy', messageId: confirmacao.messageId,
+      confirmation: { messageId: confirmacao.messageId, ack: confirmacao.ack }, copyId: contato.ploaCopyId, copyPreview: contato.ploaCopyPreview,
+      country: item.pais || '', category: item.categoria || '', text: 'Primeiro contato enviado (envio avulso).' });
+    enviados.add(numero); salvarEnviados(enviados); diarioEnvios.apply(contadorDiario);
+    registrarEnvioNoLead(numero, item.nome, contato);
+    enviosAvulsos.update(item.id, { status: 'enviado', enviadoEm: new Date().toISOString(), mensagem: texto });
+    console.log(`Envio avulso confirmado para ${item.nome} (${numero}).`);
+  } catch (erro) {
+    // Não repete sozinho: um envio sem confirmação pode ter chegado.
+    enviosAvulsos.update(item.id, { status: 'erro', aviso: String(erro?.message || erro).slice(0, 200) });
+  } finally {
+    envioAvulsoEmAndamento = false;
+    // Intervalo entre envios avulsos, como nos disparos.
+    proximoEnvioAvulsoEm = Date.now() + (Math.floor(Math.random() * (DELAY_CONTATO_NOVO_MAX_MS - DELAY_CONTATO_NOVO_MIN_MS + 1)) + DELAY_CONTATO_NOVO_MIN_MS);
+  }
+}
+if (ATENDIMENTO_CONTINUO_PLOA) { const t = setInterval(() => { void processarEnvioAvulso(); }, 15000); t.unref?.(); }
 
 client.on('ready', () => {
   whatsappPronto = true;
