@@ -35,3 +35,20 @@ test('no Ploa: mensagem vazia não abre o chatbot', async (t) => {
   await f.workspace.ingest({ contact: f.contact, direction: 'in', actor: 'contact', text: 'Quanto custa?', messageId: 'v-2', eligible: true });
   assert.equal(f.workspace.read().jobs.filter((j) => j.contact === f.contact && j.status === 'queued').length, 1);
 });
+
+test('trava: reconhece recusas do jeito que as pessoas escrevem no WhatsApp', () => {
+  const { refused } = require('../lib/reply-guard');
+  for (const text of ['Obrigada mas não estou interessada.', 'obrigada mas nn estou interessada', 'n tenho interesse', 'tô sem interesse', 'Agradeço, mas não preciso', 'Dispenso, obrigado', 'Obrigado, mas já temos site', 'não estamos precisando', 'pode me remover da lista', 'ñ quero', 'no me interesa', 'Not interested, thanks'])
+    assert.equal(refused(text), true, text);
+  for (const text of ['Quanto custa um site?', 'Não sei ainda, me explica melhor', 'Tenho interesse sim!', 'Não tenho site ainda', 'Estou interessada, me manda o valor', 'Não entendi, como funciona?'])
+    assert.equal(refused(text), false, text);
+});
+
+test('no Ploa: recusa tira o lead do funil ativo (status perdido, sem resgate)', async (t) => {
+  const f = workspaceFixture(t);
+  await f.workspace.saveSettings({ provider: 'groq', enabled: true, dataConsent: true, freeAccountConfirmed: true, apiKey: 'fixture-not-a-real-api-key', responseMode: 'autonomous' });
+  await f.workspace.ingest({ contact: f.contact, direction: 'in', actor: 'contact', text: 'Obrigada mas nn estou interessada', messageId: 'x-1', eligible: true });
+  const lead = (await f.store.getDashboard()).leads.find((l) => l.id === f.contact);
+  assert.equal(lead.status, 'perdido');
+  assert.equal(f.workspace.read().jobs.filter((j) => j.contact === f.contact && j.status === 'queued').length, 0);
+});

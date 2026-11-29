@@ -125,7 +125,9 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       text: clean(raw.text, 16000), actor: ['script','human','bot','ai'].includes(raw.actor) ? raw.actor : 'contact',
       at: raw.at && Number.isFinite(Date.parse(raw.at)) ? raw.at : new Date().toISOString(),
       ...(raw.kind === 'copy' ? { kind:'copy', copyId:clean(raw.copyId,64), copyPreview:clean(raw.copyPreview,2500), country:clean(raw.country,60), category:clean(raw.category,80) } : {}) };
-    return mutate((data) => {
+    // Recusa ou robô detectados pela trava: o lead sai do funil ativo (o resgate também não manda nada).
+    let closeAs=null;
+    const result=await mutate((data) => {
       if (!appendEvent(event)) return { duplicate: true };
       const record = recordFor(data, id);
       if (event.direction === 'out' && event.actor === 'human') {
@@ -151,7 +153,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         const knownConversation = prospected || record.aiOptIn === true || data.settings.testMode === true || Boolean(record.lastQuotedOffer || record.proposals?.length);
         // Trava: sem texto, mensagem antiga (sincronização ao conectar), contato que já recusou ou robô da empresa.
         const guard=knownConversation&&raw.eligible===true&&record.mode!=='human'?require('./reply-guard').guardInbound({text:event.text,at:event.at,history:events().filter(item=>item.contact===id&&item.id!==event.id)}):{skip:false};
-        if(guard.skip&&guard.human){record.mode='human';record.attention={reason:guard.reason,at:new Date().toISOString(),inbound:record.lastInbound,resolvedAt:null};}
+        if(guard.skip&&guard.human){closeAs=guard.kind==='refused'?'perdido':'automatico';record.mode='human';record.attention={reason:guard.reason,at:new Date().toISOString(),inbound:record.lastInbound,resolvedAt:null};}
         if (!guard.skip && raw.eligible === true && knownConversation && record.mode !== 'human' && data.settings.enabled && !id.endsWith('@lid') && id !== data.settings.chatbot?.ownerPhone) {
           data.jobs.push({ id: randomUUID(), contact: id, kind: 'ai', status: 'queued',
             inbound: record.lastInbound, dueAt: Date.now() + (data.settings.debounceSeconds + (record.chatbot?.step === 'need' ? 20 : 0)) * 1000, createdAt: event.at, attempts: 0 });
@@ -159,6 +161,8 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       }
       return { recorded: true };
     });
+    if(closeAs)try{await store.updateLead(id,{status:closeAs},{source:'workspace'});}catch{}
+    return result;
   }
   function publicSnapshot() {
     const data = read();
@@ -809,6 +813,11 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         const data=read(),record=data.records[lead.id]||{};
         if(data.jobs.some(j=>j.contact===lead.id&&['queued','thinking','ready','sending','draft','held'].includes(j.status)))continue;
         if(lead.id===data.settings.chatbot?.ownerPhone)continue;
+        // Nunca resgata quem já recusou (mesmo que a recusa tenha chegado antes da trava existir).
+        if(all.some(e=>e.contact===lead.id&&e.direction==='in'&&e.text&&require('./reply-guard').refused(e.text))||(lead.respostas||[]).some(r=>r.texto&&require('./reply-guard').refused(r.texto))){
+          try{if(!['perdido','nao_contatar','ganho'].includes(lead.status))await store.updateLead(lead.id,{status:'perdido'},{source:'workspace'});}catch{}
+          continue;
+        }
         const plan=rescuePlanner.planRescue({lead,record,events:all,settings:data.settings.rescue,now,offers:require('./commercial-policy').eligibleOffers(data.settings.business,lead)});
         if(!plan)continue;
         if(plan.action==='close'){

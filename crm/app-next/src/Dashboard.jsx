@@ -4,6 +4,7 @@ import { ConnectedFunnel } from './ConnectedFunnel.jsx';
 import { Icon } from './icons.jsx';
 import { attentionNews, dateLabel, financeModel, integer, money, percent } from './model.js';
 import {useOperatorName} from './operator-context.jsx';
+import { WhatsNew } from './Help.jsx';
 
 const currencies = [['BRL', 'BRL · Real'], ['EUR', 'EUR · Euro'], ['USD', 'USD · Dólar']];
 const periods = [['30', 'Últimos 30 dias'], ['90', 'Últimos 90 dias'], ['365', 'Últimos 12 meses'], ['0', 'Todo o histórico']];
@@ -106,6 +107,7 @@ export function Dashboard({ data,businessName }) {
   const finance = financeModel(data, currency, period), cohort = data.report.cohort || {};
   return <section className="view-panel next-dashboard" data-view-panel="overview" aria-labelledby="overview-title">
     <div className="dashboard-greeting"><h2>Olá, {businessName||operator}.</h2></div>
+    <WhatsNew />
     <Hero data={data} />
     <div className="ploa-toolbar ploa-finance-filters">
       <label><span>Moeda dos resultados</span><select aria-label="Moeda dos resultados" value={currency} onChange={event => { setCurrency(event.target.value); save('ploa-currency', event.target.value); }}>{currencies.map(([id, title]) => <option value={id} key={id}>{title}</option>)}</select></label>

@@ -4,6 +4,7 @@ import { PageIntro } from './ProcessPanel.jsx';
 import { requestJson } from './operation-api.js';
 import { CloudflareForm, ConnectionGate, useConnections } from './ConnectionGuide.jsx';
 import { pageLink } from './navigation.js';
+import { ScreenHelp } from './Help.jsx';
 
 // Minerador de criativos: referências (link, print/vídeo ou API da Meta) → análise → seu anúncio → seu site.
 const API = '/api/creative-miner';
@@ -359,6 +360,7 @@ export function AdsPage() {
   const ads = data?.ads || [];
   return <section className="view-panel next-operation next-enter" data-view-panel="anuncios">
     <PageIntro eyebrow="Laboratório" title="Anúncios" description="Guarde anúncios de referência, entenda por que funcionam e transforme em um anúncio e um site seus." />
+    <ScreenHelp screen="anuncios" />
     {notice ? <p className={notice.error ? 'next-error' : 'ploa-note'} role="status">{notice.text}</p> : null}
     <ConnectionGate feature="ai" connections={connections} reload={reloadConnections} mode="above">
       {open ? <Detail id={open} close={() => setOpen(null)} jobs={data?.jobs || []} notify={notify} refreshList={load} origin={data?.settings?.pagesOrigin} /> : <>

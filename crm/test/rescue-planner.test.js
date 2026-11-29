@@ -100,3 +100,14 @@ test('no dashboard: resgate conta envios e quem voltou a responder depois dele',
   assert.equal(report.rescue.replied, 1);
   assert.equal(report.rescue.byAttempt[1].replied, 1);
 });
+
+test('no Ploa: resgate nunca vai para quem já recusou', async (t) => {
+  const f = workspaceFixture(t);
+  await f.workspace.saveSettings({ rescue: { enabled: true, dailyLimit: 5 } });
+  await f.workspace.ingest({ contact: f.contact, direction: 'out', actor: 'ai', text: 'Fiz uma prévia do site', messageId: 'ai-1', at: '2026-11-27T12:00:00Z' });
+  await f.workspace.ingest({ contact: f.contact, direction: 'in', actor: 'contact', text: 'obrigada mas nn estou interessada', messageId: 'in-r', at: '2026-11-27T12:05:00Z' });
+  await f.workspace.nextDelivery();
+  assert.equal((await f.workspace.runRescue(tuesday())).sent, 0);
+  const lead = (await f.store.getDashboard()).leads.find((l) => l.id === f.contact);
+  assert.equal(lead.status, 'perdido');
+});
