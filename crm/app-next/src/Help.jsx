@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { Button, Details } from './forms.jsx';
 import { pageLink } from './navigation.js';
+import { useConnections } from './ConnectionGuide.jsx';
+
+// Tutoriais só para contas de empresas (a conta do dono fica limpa). Depois de vistos, somem.
+function useCompanyAccount() { const [c] = useConnections(); return c ? c.managed === true : null; }
 
 // Tutoriais das funções novas. Ficam em dois lugares:
 // - "Novidades desta versão" no Dashboard (aparece uma vez por versão; dá para fechar);
@@ -112,10 +116,20 @@ function Topic({ id, heading = true }) {
 // "Como usar esta tela": recolhido, no topo da tela.
 export function ScreenHelp({ screen }) {
   const ids = BY_SCREEN[screen] || [];
-  if (!ids.length) return null;
-  return <Details title="Como usar esta tela (tutorial)">
-    <div style={{ display: 'grid', gap: 18 }}>{ids.map((id) => <Topic key={id} id={id} />)}</div>
-  </Details>;
+  const company = useCompanyAccount();
+  const key = 'ploa-tutorial-visto-' + screen + '-' + HELP_VERSION;
+  // Já visto antes de abrir esta tela: some. Aberto agora: continua aqui até sair da tela.
+  const [seenBefore] = useState(() => { try { return localStorage.getItem(key) === '1'; } catch { return false; } });
+  const [hidden, setHidden] = useState(false);
+  if (!ids.length || !company || seenBefore || hidden) return null;
+  const markSeen = () => { try { localStorage.setItem(key, '1'); } catch {} };
+  return <details className="panel next-details" onToggle={(e) => { if (e.currentTarget.open) markSeen(); }}>
+    <summary>Como usar esta tela (tutorial)</summary>
+    <div className="next-details-content">
+      <div style={{ display: 'grid', gap: 18 }}>{ids.map((id) => <Topic key={id} id={id} />)}</div>
+      <div className="ploa-actions"><Button primary onClick={() => { markSeen(); setHidden(true); }}>Entendi, esconder tutorial</Button></div>
+    </div>
+  </details>;
 }
 
 // "Novidades desta versão": no Dashboard, uma vez por versão.
@@ -123,7 +137,8 @@ export function WhatsNew() {
   const key = 'ploa-novidades-' + HELP_VERSION;
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === '1'; } catch { return false; } });
   const [open, setOpen] = useState(null);
-  if (hidden) return null;
+  const company = useCompanyAccount();
+  if (hidden || !company) return null;
   const close = () => { try { localStorage.setItem(key, '1'); } catch {} setHidden(true); };
   return <section className="panel ploa-section" aria-labelledby="ploa-novidades">
     <div className="panel-heading"><div><h3 id="ploa-novidades">Novidades da versão {HELP_VERSION}</h3><p>O que chegou no Ploa e como usar. Cada tela também tem o tutorial em "Como usar esta tela".</p></div></div>

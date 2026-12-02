@@ -22,7 +22,7 @@ const DETAILS = {
     'Não se passar por Ronald nem prometer um horário de resposta humana desconhecido.', 'Cliente informado e preferência de atendimento respeitada.'),
   already_website: detail('Entender a função do site existente antes de sugerir substituição.',
     languages('Já temos site, mas as pessoas ainda perguntam tudo no WhatsApp.','Já temos site, mas continuam a pedir informação por WhatsApp.','We have a website, but customers still ask everything on WhatsApp.','Ya tenemos web, pero los clientes siguen preguntando todo por WhatsApp.'),
-    ['Somente “já tenho site”: perguntar se existe algum ponto que deseja melhorar, sem desqualificar o atual.', 'Problema já declarado: retomar esse ponto e perguntar qual informação falta; não repetir “vocês têm site?”.', 'Site satisfatório e nenhuma necessidade: encerrar sem criar problema fictício.'],
+    ['Somente “já tenho site” ou “já tenho quem cuida”: não perguntar o que melhorar nem pedir o endereço; handoff para Ronald conduzir.', 'Problema já declarado: retomar esse ponto e perguntar qual informação falta; não repetir “vocês têm site?”.', 'Site satisfatório e nenhuma necessidade: encerrar sem criar problema fictício.'],
     'Não dizer que analisou o site ou que ele perde clientes sem evidência.', 'Identificar uma melhoria desejada ou respeitar a ausência de necessidade.'),
   instagram: detail('Entender como a rede social e o atendimento se complementam.',
     languages('Tudo nosso está no Instagram. Quem quer comprar chama no WhatsApp.','Temos tudo no Instagram e tratamos dos pedidos pelo WhatsApp.','Everything is on Instagram. Customers message us on WhatsApp.','Lo tenemos todo en Instagram y atendemos por WhatsApp.'),

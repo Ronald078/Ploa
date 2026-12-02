@@ -53,7 +53,8 @@ function calculate(assessment,offer){
   // Combinação crescente: acrescentar um fator nunca reduz o preço anterior.
   const ratio=1-assessment.drivers.reduce((remaining,item)=>remaining*(1-LEVELS[item.level]),1);
   const minCents=Math.round(Number(offer.amount)*100),maxCents=Math.round(Number(offer.amountMax)*100);
-  const amount=Math.round(minCents+(maxCents-minCents)*ratio)/100;
+  // Preço quebrado (termina em 7), sempre dentro da faixa autorizada.
+  const amount=require('./charm-price').charmIf(Math.round(minCents+(maxCents-minCents)*ratio)/100,offer.amount,{min:Number(offer.amount),max:Number(offer.amountMax)});
   if(!Number.isFinite(amount)||amount<offer.amount||amount>offer.amountMax)throw new Error('O cálculo saiu da faixa autorizada.');
   return{...assessment,offerId:offer.id,amount,currency:offer.currency,minimum:offer.amount,maximum:offer.amountMax,
     status:'confirmed',method:'qualitative_factors_v1',ratio,catalogSignature:catalogSignature(offer),confirmedAt:new Date().toISOString()};

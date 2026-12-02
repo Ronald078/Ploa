@@ -106,7 +106,7 @@ function formatOffer(offer,language,discountPercent=0,formal=false,conversation=
     // Uma linha em branco entre as informações, para ficar fácil de ler no WhatsApp.
     return{text:lines.join('\n\n'),amount:null};
   }
-  const amount=Math.round(offer.amount*(1-discountPercent/100)*100)/100;
+  const amount=discountPercent?require('./charm-price').charmIf(Math.round(offer.amount*(1-discountPercent/100)*100)/100,offer.amount):Math.round(offer.amount*100)/100;
   if(!formal||conversation.scopeConfirmed)return{text:compactQuote(offer,language,amount,discountPercent,conversation),amount};
   const value=new Intl.NumberFormat(language,{style:'currency',currency:offer.currency}).format(amount);
   const lines=[`${formal?words.proposal:words.quote}: ${offer.title}`,`${words.scope}: ${offer.scope}`,`${words.price}: ${value}`];

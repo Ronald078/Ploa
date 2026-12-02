@@ -152,8 +152,8 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         // Outras conversas só entram quando você libera o contato para a IA (botão na conversa).
         const knownConversation = prospected || record.aiOptIn === true || data.settings.testMode === true || Boolean(record.lastQuotedOffer || record.proposals?.length);
         // Trava: sem texto, mensagem antiga (sincronização ao conectar), contato que já recusou ou robô da empresa.
-        const guard=knownConversation&&raw.eligible===true&&record.mode!=='human'?require('./reply-guard').guardInbound({text:event.text,at:event.at,history:events().filter(item=>item.contact===id&&item.id!==event.id)}):{skip:false};
-        if(guard.skip&&guard.human){closeAs=guard.kind==='refused'?'perdido':'automatico';record.mode='human';record.attention={reason:guard.reason,at:new Date().toISOString(),inbound:record.lastInbound,resolvedAt:null};}
+        const guard=knownConversation&&raw.eligible===true&&record.mode!=='human'?require('./reply-guard').guardInbound({text:event.text,at:event.at,isVote:/^voto_/.test(event.messageId||''),history:events().filter(item=>item.contact===id&&item.id!==event.id)}):{skip:false};
+        if(guard.skip&&guard.human){closeAs=guard.kind==='refused'?'perdido':guard.kind==='automatic'?'automatico':null;record.mode='human';record.attention={reason:guard.reason,at:new Date().toISOString(),inbound:record.lastInbound,resolvedAt:null};}
         if (!guard.skip && raw.eligible === true && knownConversation && record.mode !== 'human' && data.settings.enabled && !id.endsWith('@lid') && id !== data.settings.chatbot?.ownerPhone) {
           data.jobs.push({ id: randomUUID(), contact: id, kind: 'ai', status: 'queued',
             inbound: record.lastInbound, dueAt: Date.now() + (data.settings.debounceSeconds + (record.chatbot?.step === 'need' ? 20 : 0)) * 1000, createdAt: event.at, attempts: 0 });
@@ -515,7 +515,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       // Segunda trava com o histórico completo (inclui respostas antigas da planilha): recusa ou robô = não responde.
       if(!candidate.manual){
         const lastIn=[...history].filter(e=>e.direction==='in').sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).pop();
-        const guard=require('./reply-guard').guardInbound({text:lastIn?.text,at:lastIn?.at,history:history.filter(e=>e!==lastIn),maxAgeMs:Infinity});
+        const guard=require('./reply-guard').guardInbound({text:lastIn?.text,at:lastIn?.at,isVote:/^voto_/.test(lastIn?.messageId||''),history:history.filter(e=>e!==lastIn),maxAgeMs:Infinity});
         if(guard.skip){await mutate(data=>{const job=data.jobs.find(j=>j.id===candidate.id),record=recordFor(data,candidate.contact);if(job?.status==='thinking'){job.status='held';job.reason=guard.reason;}if(guard.human){record.mode='human';record.attention={reason:guard.reason,at:new Date().toISOString(),inbound:record.lastInbound,resolvedAt:null};}});return;}
       }
       const context=contextFor(lead,claimed.record,history,claimed.settings);

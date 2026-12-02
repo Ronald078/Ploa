@@ -90,7 +90,7 @@ function priceBlock(kind, language, settings, price) {
   if (!pct && !freeMonth) return '';
   const locale = TEXTS[language] ? language : 'pt-BR';
   const money = (v) => new Intl.NumberFormat(locale, { style: 'currency', currency: price.currency || 'BRL' }).format(v);
-  const cut = (v) => Math.round(v * (1 - pct / 100) * 100) / 100;
+  const cut = (v) => require('./charm-price').charmIf(Math.round(v * (1 - pct / 100) * 100) / 100, v);
   const words = { 'pt-BR': ['Site', 'de desconto', 'Mensalidade do 1º mês', ' a '], 'pt-PT': ['Website', 'de desconto', 'Mensalidade do 1.º mês', ' a '], 'en-US': ['Website', 'off', 'First month fee', ' to '], 'es-ES': ['Web', 'de descuento', 'Cuota del 1.er mes', ' a '] }[locale];
   const lines = [];
   if (pct) {

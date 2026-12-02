@@ -17,7 +17,7 @@ const REFUSAL = [
   /\bobrigad[oa] (\w+ ){0,2}(mas|porem) (nao|ja)\b/, /\bagrade[cç]o (\w+ ){0,2}(mas|porem) (nao|ja)\b/, /\bdispenso\b/, /\bdispensamos\b/, /\bnao e (pra|para) (mim|nos|a gente)\b/,
   /\bnao (tenho|temos) (como|condic|verba|dinheiro)/, /\bnao (estou|estamos) (precisando|procurando)\b/, /\bpode (me )?(tirar|remover|excluir)\b/, /\bme (tira|remove|exclui|tire|remova)\b/,
   /\b(pare|parem) de (mandar|enviar)/, /\bnao (me )?(mande|envie|manda)/, /\bremov(e|a|er) (meu|o meu|esse|este) (numero|contato)/, /\bnao estamos interessad/,
-  /\bja (temos|tenho) (site|um site|quem faz)/, /\bnao e do (meu|nosso) interesse/, /\bno (me )?interesa/, /\bno gracias\b/, /\bnot interested\b/, /\bno thanks\b/, /\bstop\b/,
+  /\bnao e do (meu|nosso) interesse/, /\bno (me )?interesa/, /\bno gracias\b/, /\bnot interested\b/, /\bno thanks\b/, /\bstop\b/,
   /\bbloque(ar|ei|ado)\b/, /\bdenunci(ar|ei)\b/,
 ];
 const AUTOMATIC = [
@@ -26,10 +26,19 @@ const AUTOMATIC = [
   /\bnosso horario de atendimento\b/, /\bem breve (retornaremos|responderemos)\b/, /\bagradecemos (o seu|seu|o) contato\b/, /\bobrigad[oa] (pelo|por entrar em) contato\b/,
 ];
 
+// Cliente que já tem site, já tem quem cuida ou está satisfeito: não é recusa, mas quem conduz é você.
+const HANDOFF = [
+  /\bja (tenho|temos|possuo|possuimos|tem) (um |o |nosso |meu )?(site|website|pagina|loja virtual|sistema|app|aplicativo)\b/, /\bja (tenho|temos|tem) (a |uma )?(pessoa|alguem|quem|um rapaz|uma moca|um cara|empresa|agencia|designer|programador|desenvolvedor|webdesigner)\b/,
+  /\b(trabalho|trabalhamos) com (uma|um) (agencia|empresa|designer|programador)\b/, /\bo (site|meu site|nosso site) (esta|ta|ja esta) (como eu quero|bom|otimo|funcionando|atendendo)\b/,
+  /\bestou (satisfeit|feliz) com o (meu |nosso )?site\b/, /\bya (tengo|tenemos) (una |un )?(web|pagina|sitio)\b/, /\bwe already have (a |an )?(website|site)\b/, /\bi already have (a |an )?(website|site)\b/,
+];
 const refused = (text) => REFUSAL.some((re) => re.test(norm(text)));
 const automatic = (text) => AUTOMATIC.some((re) => re.test(norm(text)));
+// "Já tenho site, quero melhorar" é pedido de melhoria (opção do menu): aí o atendimento continua.
+const WANTS_CHANGE = /\b(quero|queria|gostaria de|preciso|precisamos|queremos) (\w+ ){0,2}(melhorar|mudar|refazer|atualizar|modernizar|trocar|um novo|uma nova)\b/;
+const handoff = (text) => HANDOFF.some((re) => re.test(norm(text))) && !WANTS_CHANGE.test(norm(text));
 
-function guardInbound({ text, at, history = [], now = Date.now(), maxAgeMs = 15 * 60000 }) {
+function guardInbound({ text, at, history = [], now = Date.now(), maxAgeMs = 15 * 60000, isVote = false }) {
   const body = String(text || '').trim();
   if (!body) return { skip: true, human: false, reason: 'Mensagem sem texto (áudio, foto ou mensagem que não deu para ler). Veja no WhatsApp e responda você.' };
   const time = Date.parse(at || '');
@@ -37,7 +46,9 @@ function guardInbound({ text, at, history = [], now = Date.now(), maxAgeMs = 15 
   const inbound = history.filter((item) => item.direction === 'in' && item.text).map((item) => item.text).concat(body);
   if (inbound.some(refused)) return { skip: true, human: true, kind: 'refused', reason: 'O contato já disse que não tem interesse. Não respondi automaticamente.' };
   if (inbound.some(automatic)) return { skip: true, human: true, kind: 'automatic', reason: 'Quem respondeu foi um atendimento automático da empresa. Responda você, se quiser.' };
+  // Votos da enquete ("Já tenho site, quero melhorar") são escolha do cliente dentro do roteiro, não passam aqui.
+  if (!isVote && handoff(body)) return { skip: true, human: true, kind: 'handoff', reason: 'O cliente disse que já tem site ou já tem quem cuide. Não respondi: a conversa fica com você.' };
   return { skip: false };
 }
 
-module.exports = { guardInbound, refused, automatic };
+module.exports = { guardInbound, refused, automatic, handoff };

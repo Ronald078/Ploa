@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão do instalador, por exemplo 0.2.7'
+        description: 'Versão do instalador, por exemplo 0.2.8'
         required: true
-        default: '0.2.7'
+        default: '0.2.8'
 
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      VERSION: ${{ inputs.version || '0.2.7' }}
+      VERSION: ${{ inputs.version || '0.2.8' }}
       ACCOUNTS_ORIGIN: https://ploa-contas.ronaldsites.workers.dev
     steps:
       - uses: actions/checkout@v4
@@ -101,9 +101,9 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Ploa-${{ inputs.version || '0.2.7' }}-Windows
+          name: Ploa-${{ inputs.version || '0.2.8' }}-Windows
           retention-days: 14
           path: |
-            output/desktop-distribution/${{ inputs.version || '0.2.7' }}/installer/*.exe
-            output/desktop-distribution/${{ inputs.version || '0.2.7' }}/installer/SHA256SUMS.txt
-            output/desktop-distribution/${{ inputs.version || '0.2.7' }}/installer/MANIFEST.json
+            output/desktop-distribution/${{ inputs.version || '0.2.8' }}/installer/*.exe
+            output/desktop-distribution/${{ inputs.version || '0.2.8' }}/installer/SHA256SUMS.txt
+            output/desktop-distribution/${{ inputs.version || '0.2.8' }}/installer/MANIFEST.json

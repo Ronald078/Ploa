@@ -52,3 +52,23 @@ test('no Ploa: recusa tira o lead do funil ativo (status perdido, sem resgate)',
   assert.equal(lead.status, 'perdido');
   assert.equal(f.workspace.read().jobs.filter((j) => j.contact === f.contact && j.status === 'queued').length, 0);
 });
+
+test('trava: "já tenho site" ou "já tenho quem cuida" passa a conversa para você, sem marcar como perdido', async (t) => {
+  const { handoff } = require('../lib/reply-guard');
+  for (const text of ['Olá, já tenho site', 'Obrigado, eu já tenho a pessoa que cuida', 'já temos um site', 'Ya tengo una web', 'We already have a website']) assert.equal(handoff(text), true, text);
+  for (const text of ['Já tenho site, quero melhorar', 'Não tenho site ainda', 'Já tenho Instagram, mas queria um site', 'Quanto custa?']) assert.equal(handoff(text), false, text);
+  const f = workspaceFixture(t);
+  await f.workspace.saveSettings({ provider: 'groq', enabled: true, dataConsent: true, freeAccountConfirmed: true, apiKey: 'fixture-not-a-real-api-key', responseMode: 'autonomous' });
+  await f.workspace.ingest({ contact: f.contact, direction: 'in', actor: 'contact', text: 'Olá, já tenho site', messageId: 'h-1', eligible: true });
+  const record = f.workspace.read().records[f.contact];
+  assert.equal(record.mode, 'human');
+  assert.match(record.attention.reason, /já tem site/);
+  assert.equal(f.workspace.read().jobs.filter((j) => j.contact === f.contact && j.status === 'queued').length, 0);
+  const lead = (await f.store.getDashboard()).leads.find((l) => l.id === f.contact);
+  assert.notEqual(lead.status, 'perdido');
+  // Voto da enquete "Já tenho site, quero melhorar" continua no roteiro.
+  const g = workspaceFixture(t);
+  await g.workspace.saveSettings({ provider: 'groq', enabled: true, dataConsent: true, freeAccountConfirmed: true, apiKey: 'fixture-not-a-real-api-key', responseMode: 'autonomous' });
+  await g.workspace.ingest({ contact: g.contact, direction: 'in', actor: 'contact', text: 'Já tenho site', messageId: 'voto_true_x_1', eligible: true });
+  assert.equal(g.workspace.read().jobs.filter((j) => j.contact === g.contact && j.status === 'queued').length, 1);
+});
