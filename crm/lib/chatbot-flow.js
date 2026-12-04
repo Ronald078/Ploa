@@ -8,7 +8,7 @@ const norm = (value) => String(value || '').normalize('NFD').replace(/[̀-ͯ]/g,
 const T = {
   // Fala em primeira pessoa, como quem mandou a primeira mensagem: a conversa continua com a mesma pessoa.
   'pt-BR': {
-    hello: () => 'Que bom que respondeu! 😊 Pra eu te mostrar algo que faça sentido pra vocês, me diz por onde prefere começar:',
+    hello: () => 'Obrigado por responder! Perguntei porque eu crio sites e sistemas pra negócios como o de vocês, e tive uma ideia que pode ajudar justamente nisso. Por onde você prefere começar?',
     menuTitle: 'Por onde começamos?',
     menu: ['Ver uma prévia do site do meu negócio', 'Saber valores', 'Já tenho site, quero melhorar', 'Prefiro conversar por aqui'],
     demo: (business, url) => `Fiz uma prévia de como poderia ficar o site${business ? ' da ' + business : ''}:\n${url}\n\nÉ só um rascunho pra você ter uma ideia, com fotos ilustrativas. Dá pra ajustar tudo.`,
@@ -28,7 +28,7 @@ const T = {
     qualified: 'Obrigado! Com isso já consigo montar a proposta. Vou olhar com calma e já te chamo aqui.',
   },
   'pt-PT': {
-    hello: () => 'Obrigado pela resposta! 😊 Para lhe mostrar algo que faça sentido, diga-me por onde prefere começar:',
+    hello: () => 'Obrigado pela resposta! Perguntei porque crio sites e sistemas para negócios como o vosso, e tive uma ideia que pode ajudar precisamente nisso. Por onde prefere começar?',
     menuTitle: 'Por onde começamos?',
     menu: ['Ver uma pré-visualização do website do meu negócio', 'Saber valores', 'Já tenho website, quero melhorar', 'Prefiro conversar por aqui'],
     demo: (business, url) => `Fiz uma pré-visualização de como poderia ficar o website${business ? ' de ' + business : ''}:\n${url}\n\nÉ só um rascunho para ter uma ideia, com fotografias ilustrativas. Dá para ajustar tudo.`,
@@ -48,7 +48,7 @@ const T = {
     qualified: 'Obrigado! Com isto já consigo preparar a proposta. Vou ver com calma e já lhe escrevo por aqui.',
   },
   'en-US': {
-    hello: () => 'Thanks for getting back to me! 😊 So I can show you something that makes sense for you, where would you like to start?',
+    hello: () => 'Thanks for getting back to me! I asked because I build websites and systems for businesses like yours, and I had an idea that could help with exactly that. Where would you like to start?',
     menuTitle: 'Where should we start?',
     menu: ['See a preview of a website for my business', 'Ask about prices', 'I have a website and want to improve it', 'I would rather just chat here'],
     demo: (business, url) => `I made a preview of how ${business ? business + "'s" : 'your'} website could look:\n${url}\n\nIt is just a draft to give you an idea, with illustrative photos. Everything can be adjusted.`,
@@ -68,7 +68,7 @@ const T = {
     qualified: 'Thanks! That is enough for me to put together a proposal. I will look into it and get back to you here shortly.',
   },
   'es-ES': {
-    hello: () => '¡Gracias por responder! 😊 Para enseñarte algo que tenga sentido para vosotros, dime por dónde prefieres empezar:',
+    hello: () => '¡Gracias por responder! Os lo preguntaba porque hago webs y sistemas para negocios como el vuestro, y se me ocurrió una idea que puede ayudar justo con eso. ¿Por dónde preferís empezar?',
     menuTitle: '¿Por dónde empezamos?',
     menu: ['Ver una vista previa de la web de mi negocio', 'Saber precios', 'Ya tengo web y quiero mejorarla', 'Prefiero hablar por aquí'],
     demo: (business, url) => `Hice una vista previa de cómo podría quedar la web${business ? ' de ' + business : ''}:\n${url}\n\nEs solo un borrador para que te hagas una idea, con fotos ilustrativas. Se puede ajustar todo.`,

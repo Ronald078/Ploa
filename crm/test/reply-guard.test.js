@@ -13,7 +13,7 @@ test('trava: sem texto, mensagem antiga, recusa anterior e robô da empresa', ()
   const bot = guardInbound({ text: 'Olá! Sou a assistente virtual da Jane Felipo', at: '2026-11-29T03:19:00Z', now });
   assert.equal(bot.skip, true); assert.equal(bot.human, true);
   assert.equal(guardInbound({ text: 'Quanto custa um site?', at: '2026-11-29T03:19:00Z', now }).skip, false);
-  assert.equal(guardInbound({ text: 'Não sei ainda, me explica melhor', at: '2026-11-29T03:19:00Z', now }).skip, false, 'dúvida não é recusa');
+  assert.equal(guardInbound({ text: 'Não sei ainda, me explica melhor', at: '2026-11-29T03:19:00Z', now }).kind, 'unsure', 'dúvida não é recusa: vai para você, sem marcar perdido');
 });
 
 test('no Ploa: quem recusou antes não recebe chatbot nem IA e vai para você', async (t) => {
@@ -71,4 +71,21 @@ test('trava: "já tenho site" ou "já tenho quem cuida" passa a conversa para vo
   await g.workspace.saveSettings({ provider: 'groq', enabled: true, dataConsent: true, freeAccountConfirmed: true, apiKey: 'fixture-not-a-real-api-key', responseMode: 'autonomous' });
   await g.workspace.ingest({ contact: g.contact, direction: 'in', actor: 'contact', text: 'Já tenho site', messageId: 'voto_true_x_1', eligible: true });
   assert.equal(g.workspace.read().jobs.filter((j) => j.contact === g.contact && j.status === 'queued').length, 1);
+});
+
+test('trava: "não sei", "quem é?" ou número errado na primeira resposta vai para você', async (t) => {
+  const { guardInbound } = require('../lib/reply-guard');
+  const now = Date.now(), at = new Date(now).toISOString();
+  for (const text of ['Nao sei o que e o Mater lx', 'Não sei', 'Quem é?', 'Não conheço essa empresa', 'Número errado', 'Não entendi'])
+    assert.equal(guardInbound({ text, at, now }).kind, 'unsure', text);
+  for (const text of ['Quanto custa?', 'Sim, pode mostrar', 'Pode me explicar como funciona?'])
+    assert.equal(guardInbound({ text, at, now }).skip, false, text);
+  const history = [{ direction: 'in', text: 'Quero um site' }];
+  assert.equal(guardInbound({ text: 'Não sei, uns 300', at, now, history }).skip, false, '"não sei" no meio da conversa responde uma pergunta');
+  assert.equal(guardInbound({ text: 'Acho que é engano', at, now, history }).kind, 'unsure');
+  const f = workspaceFixture(t);
+  await f.workspace.saveSettings({ provider: 'groq', enabled: true, dataConsent: true, freeAccountConfirmed: true, apiKey: 'fixture-not-a-real-api-key', responseMode: 'autonomous' });
+  await f.workspace.ingest({ contact: f.contact, direction: 'in', actor: 'contact', text: 'Acho que é engano, não conheço', messageId: 'u-1', eligible: true });
+  assert.equal(f.workspace.read().records[f.contact].mode, 'human');
+  assert.equal(f.workspace.read().jobs.filter((j) => j.contact === f.contact && j.status === 'queued').length, 0);
 });

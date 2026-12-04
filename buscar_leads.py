@@ -246,7 +246,16 @@ def _mercado_tem_alguma_copy(nome_mercado: str, copys: dict) -> bool:
     return bool(genericas) or any(bool(opcoes) for opcoes in por_categoria.values())
 
 
+# Conta de empresa (.ploa-account.json na pasta de dados) começa zerada: as cidades e categorias do
+# catálogo são a lista do dono. A empresa usa só o que adicionar no painel.
+EMPRESA = os.path.exists(os.path.join(PASTA_DO_SCRIPT, ".ploa-account.json"))
+if EMPRESA:
+    CATEGORIAS.clear()
+
+
 def _preparar_mercados_ativos():
+    if EMPRESA:
+        return
     copys = _carregar_copys_internacionais()
     for nome_mercado, configuracao in MERCADOS.items():
         ativo = bool(configuracao.get("ativo"))

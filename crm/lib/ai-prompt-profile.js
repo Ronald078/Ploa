@@ -9,10 +9,16 @@ CONTROLE: preços, descontos, prazos e aceite são validados e redigidos pelo se
 SAÍDA: somente JSON no esquema fornecido. Evidence da raiz é trecho literal de latestMessage. Memory/assessment usam referências c1 etc., só de falas do cliente. Não grave hipóteses como fatos. Reason e nextStep breves; memory só fatos novos. Em scope/quote/proposal/accept, reply vazio; assessment só em scope.`;
 const INTAKE=`FUNIL: abertura → negócio/objetivo → funcionamento → resumo confirmado → proposta → negociação → aceite. Siga funnel.nextStep e adapte seus exemplos. Se o cliente só pediu um projeto, pergunte o negócio; se já conhece o negócio, pergunte a ideia; se a ideia já foi dita, só esclareça o detalhe que falta. Não faça questionário nem oferta completa. Se pedirem uma ideia, explique uma solução que você pode construir para esse negócio, seu funcionamento e uma única escolha para avançar. Não substitua a proposta por “muitas clínicas/lojas fazem isso”, não invente pesquisa e não devolva a pergunta sobre como melhorar. Não grave a possibilidade sugerida como requisito antes da confirmação. Canal atual não é requisito futuro. Só use scope quando funnel.allowScope; não use quote/proposal quando allowQuote=false.`;
 const canCompact=context=>context.funnel&&['opening','discovery','requirements'].includes(context.funnel.phase)&&context.funnel.allowScope===false&&context.funnel.allowQuote===false;
+// Regras de estilo e de abordagem de vendas do dono. Em conta de empresa elas saem: cada empresa define
+// o próprio jeito de atender nas orientações dela. Ficam só as regras do motor (fatos, segurança, recusa,
+// preços validados pelo servidor, formato da resposta).
+const STYLE_RULES=['SUGESTÃO CONCRETA:','VOZ DO ATENDIMENTO:','TAMANHO:','AVANÇO:','PROPOSTA DE IDEIA:','HUMILDADE:','PRÓXIMO PASSO'];
 function systemFor(context={}){
   // Preserva integralmente as orientações já validadas nas etapas comerciais.
   const prompt=canCompact(context)?[BASE,INTAKE].join('\n'):SYSTEM;
-  return context.accountIdentity?prompt.replace(/Atenda em nome de Ronald sobre [^.]+\./,'Atenda a empresa indicada em accountIdentity, usando exclusivamente os serviços e condições cadastrados.').replace(/\bRonald\b/g,'a pessoa responsável'):prompt;
+  if(!context.accountIdentity)return prompt;
+  const company=prompt.split('\n').filter(line=>!STYLE_RULES.some(prefix=>line.startsWith(prefix))).join('\n');
+  return company.replace(/Atenda em nome de Ronald sobre [^.]+\./,'Atenda a empresa indicada em accountIdentity, usando exclusivamente os serviços e condições cadastrados. O tom, o jeito de abordar e as regras comerciais vêm das orientações dessa empresa.').replace(/\bRonald\b/g,'a pessoa responsável');
 }
 function requestContext(context){
   const metadata={...context};

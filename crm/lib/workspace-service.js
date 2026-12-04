@@ -37,7 +37,7 @@ const contactId = (value) => {
   return id;
 };
 const emptyWorkspace = () => ({ version: 1, settings: { enabled: false, provider: '', model: '', responseMode: 'autonomous', dataConsent: false, freeAccountConfirmed: false,business:businessDefaults(),keepConnected:null,preventSleep:false,autoExternal:true,
-  chatbot:{enabled:false,ownerPhone:''},rescue:{...require('./rescue-planner').DEFAULTS,texts:{}},modelFallback:true,maxDailyRequests: 60, debounceSeconds: 10, guidance: DEFAULT_GUIDANCE,
+  chatbot:{enabled:false,ownerPhone:''},rescue:{...require('./rescue-planner').DEFAULTS,texts:{}},aftercare:{...require('./aftercare-planner').DEFAULTS},modelFallback:true,maxDailyRequests: 60, debounceSeconds: 10, guidance: DEFAULT_GUIDANCE,
   services: 'Criação e melhoria de websites para empresas. Valores e condições precisam ser definidos por Ronald.',
   examples: [], anonymousOnly: true }, records: {}, jobs: [], usage: {}, savedFilters: [], copyVersions: [] });
 
@@ -164,6 +164,9 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     if(closeAs)try{await store.updateLead(id,{status:closeAs},{source:'workspace'});}catch{}
     return result;
   }
+  const blankTexts=defaults=>Object.fromEntries(Object.entries(defaults).map(([k,v])=>[k,Array.isArray(v)?v.map(()=>''):'']));
+  // Conta de empresa só liga chatbot, resgate e pós-venda com os próprios textos completos (português do Brasil).
+  const ownChatbotTexts=texts=>chatbot.EDITABLE.every(k=>{const v=texts?.['pt-BR']?.[k];return Array.isArray(v)?v.length&&v.every(Boolean):Boolean(String(v||'').trim());});
   function publicSnapshot() {
     const data = read();
     const hasKey = provider?.hasKey(data.settings.provider) || false;
@@ -176,8 +179,11 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     }
     return { settings: {...data.settings,model:PROVIDERS[data.settings.provider]?.model||data.settings.model}, hasKey: provider?.hasKey(data.settings.provider) || false,
       capabilities: { manualMessageIdempotency: true, nextAppRoutes: true },
-      chatbotDefaults: chatbot.defaultTexts('pt-BR'),
-      rescueDefaults: rescuePlanner.defaultRescueTexts('pt-BR'),
+      // Conta de empresa: nenhum texto do dono. Os campos vêm em branco (mesmo formato) para ela escrever os seus.
+      chatbotDefaults: neutralDefaults?blankTexts(chatbot.defaultTexts('pt-BR')):chatbot.defaultTexts('pt-BR'),
+      rescueDefaults: neutralDefaults?blankTexts(rescuePlanner.defaultRescueTexts('pt-BR')):rescuePlanner.defaultRescueTexts('pt-BR'),
+      aftercareDefaults: neutralDefaults?blankTexts(require('./aftercare-planner').defaultAftercareTexts('pt-BR')):require('./aftercare-planner').defaultAftercareTexts('pt-BR'),
+      ownTextsRequired: neutralDefaults,
       runtime,modelRouting,
       keyStorage: provider?.keyStatus?.(data.settings.provider) || { saved:false, persistenceAvailable:false, error:'' },
       playbook: neutralDefaults?{version:1,rules:[],voice:null,scenarios:[]}:publicPlaybook(),
@@ -215,9 +221,15 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         preventSleep:body.preventSleep===undefined?data.settings.preventSleep:body.preventSleep===true,
         autoExternal:false,
         rescue:body.rescue===undefined?(data.settings.rescue||rescuePlanner.normalizeRescue({})):rescuePlanner.normalizeRescue(body.rescue,data.settings.rescue||{}),
+        aftercare:body.aftercare===undefined?(data.settings.aftercare||require('./aftercare-planner').normalizeAftercare({})):require('./aftercare-planner').normalizeAftercare(body.aftercare,data.settings.aftercare||{}),
         chatbot:body.chatbot===undefined?(data.settings.chatbot||{enabled:false,ownerPhone:''}):{...normalizeChatbot(body.chatbot),...(body.chatbot?.texts===undefined?{texts:data.settings.chatbot?.texts||{}}:{})},
         guidance: clean(body.guidance ?? data.settings.guidance, 12000), services: clean(body.services ?? data.settings.services, 16000), anonymousOnly: true,
         debounceSeconds: Math.min(60, Math.max(5, Number(body.debounceSeconds ?? data.settings.debounceSeconds) || 10)), updatedAt:new Date().toISOString() };
+      if(neutralDefaults){
+        if(data.settings.chatbot?.enabled&&!ownChatbotTexts(data.settings.chatbot.texts))throw fail('Escreva todos os textos do chatbot (em "Textos do chatbot") antes de ligar o roteiro.');
+        if(data.settings.rescue?.enabled&&!['demo','price','need','when','general','last'].every(k=>String(data.settings.rescue.texts?.['pt-BR']?.[k]||'').trim()))throw fail('Escreva as mensagens do resgate antes de ligar.');
+        if(data.settings.aftercare?.enabled&&!['checkin','referral','upsell'].every(k=>String(data.settings.aftercare.texts?.['pt-BR']?.[k]||'').trim()))throw fail('Escreva as mensagens do pós-venda antes de ligar.');
+      }
       const resumed=new Set();
       for (const job of [...data.jobs].reverse()) if (job.kind === 'ai' && ['queued','thinking','ready','draft','held'].includes(job.status)) {
         const record=data.records[job.contact];
@@ -522,7 +534,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       context.automation.manualRequest=candidate.manual===true;
       // Roteiro do chatbot: menus e escolhas resolvidos sem consultar a IA.
       let botRepeatPoll=null;
-      if(claimed.settings.chatbot?.enabled===true&&claimed.settings.responseMode==='autonomous'&&!candidate.manual){
+      if(claimed.settings.chatbot?.enabled===true&&claimed.settings.responseMode==='autonomous'&&!candidate.manual&&(!neutralDefaults||(context.language==='pt-BR'&&ownChatbotTexts(claimed.settings.chatbot.texts)))){
         const state=claimed.record.chatbot||null;
         const firstReply=!state&&(claimed.settings.testMode===true||!claimed.record.conversationStage&&!claimed.record.lastQuotedOffer&&history.some(e=>e.direction==='out'&&e.actor==='script'&&e.text)); // menu só depois do disparo de prospecção
         const owner={name:neutralDefaults?(accountIdentity()?.name||'a equipe'):'Ronald',overrides:claimed.settings.chatbot?.texts||null};
@@ -820,6 +832,8 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
         }
         const plan=rescuePlanner.planRescue({lead,record,events:all,settings:data.settings.rescue,now,offers:require('./commercial-policy').eligibleOffers(data.settings.business,lead)});
         if(!plan)continue;
+        // Conta de empresa: só resgata com a mensagem que ela escreveu para esse idioma e esse ponto da conversa.
+        if(neutralDefaults&&plan.action==='send'&&!String(data.settings.rescue.texts?.[plan.language]?.[plan.kind]||'').trim())continue;
         if(plan.action==='close'){
           await mutate(d=>{const r=recordFor(d,lead.id);r.rescue={...(r.rescue||{}),closedAt:now.toISOString()};});
           try{await store.updateLead(lead.id,{status:'perdido',proxima_acao:'Sem resposta depois de 2 resgates'},{source:'workspace'});closedCount++;}catch{}
@@ -839,7 +853,39 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
     }finally{rescuing=false;}
     return{sent,closed:closedCount};
   }
-  const rescueTimer=setInterval(()=>{void runRescue().catch(()=>{});},5*60000);rescueTimer.unref?.();
+  // Pós-venda (ver aftercare-planner.js): para clientes, no mesmo ritmo do resgate.
+  let caring=false;
+  async function runAftercare(now=new Date()){
+    if(closed||caring)return{sent:0};
+    const settings=read().settings.aftercare;
+    if(!settings?.enabled||!(Date.now()-workerSeenAt<15000))return{sent:0};
+    if(require('./number-guard').createNumberGuard(root).active())return{sent:0};
+    caring=true;let sent=0;
+    try{
+      const planner=require('./aftercare-planner'),leads=(await store.getDashboard()).leads,all=events(),day=dateKey();
+      for(const lead of leads){
+        if(lead.status!=='ganho')continue;
+        const data=read();
+        if(lead.id===data.settings.chatbot?.ownerPhone)continue;
+        if(!data.records[lead.id]?.aftercare?.since){await mutate(d=>{const r=recordFor(d,lead.id);r.aftercare={since:now.toISOString(),sent:{}};});continue;}
+        if(data.jobs.some(j=>j.contact===lead.id&&['queued','thinking','ready','sending','draft','held'].includes(j.status)))continue;
+        if(all.some(e=>e.contact===lead.id&&e.direction==='in'&&e.text&&require('./reply-guard').refused(e.text)))continue;
+        const plan=planner.planAftercare({lead,record:data.records[lead.id],events:all,settings:data.settings.aftercare,now,requireCustom:neutralDefaults});
+        if(!plan)continue;
+        const queued=await mutate(d=>{
+          const log=d.aftercareLog||={};if((log[day]||0)>=d.settings.aftercare.dailyLimit)return false;
+          log[day]=(log[day]||0)+1;for(const key of Object.keys(log))if(key<day)delete log[key];
+          const r=recordFor(d,lead.id);r.aftercare={...r.aftercare,sent:{...(r.aftercare?.sent||{}),[plan.step]:now.toISOString()}};
+          d.jobs.push({id:randomUUID(),contact:lead.id,kind:'bot',aftercare:plan.step,status:'ready',text:plan.text,createdAt:now.toISOString(),reason:'Pós-venda ('+plan.step+').'});
+          return true;
+        });
+        if(!queued)break;
+        sent++;
+      }
+    }finally{caring=false;}
+    return{sent};
+  }
+  const rescueTimer=setInterval(()=>{void runRescue().catch(()=>{});void runAftercare().catch(()=>{});},5*60000);rescueTimer.unref?.();
   // Aviso para o WhatsApp pessoal do dono (o número de "avisos" do chatbot). Não repete o mesmo assunto (key) em 7 dias.
   async function notifyOwner({text,key}={}){
     const body=clean(text,1500);if(!body)return{queued:false,reason:'empty'};
@@ -854,7 +900,7 @@ function createWorkspaceService(root, store, { credentialStore,neutralDefaults=f
       return{queued:true};
     });
   }
-  return { internalToken, runRescue, publicSnapshot, notifyOwner, saveSettings, command, ingest, nextDelivery, ack, authorizeInternal,classifyHistory,
+  return { internalToken, runRescue, runAftercare, publicSnapshot, notifyOwner, saveSettings, command, ingest, nextDelivery, ack, authorizeInternal,classifyHistory,
     analyzeCreative:(input,options)=>creativeCall('analysis',input,options),transcribeCreative:(bytes,signal)=>creativeCall('audio',bytes,{signal}),
     reports, saveRun, control, exportBackup, restoreBackup, events, read, mutate, appendEvent, recordFor,
     workerConnected:()=>Date.now()-workerSeenAt<15000,

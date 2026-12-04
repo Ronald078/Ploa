@@ -29,8 +29,8 @@ test('carrega primeiro contato por país e respostas automáticas por idioma', a
   const settings = await readCopySettings(root);
 
   assert.equal(settings.firstContact.Brasil.genericas.length, 4);
-  assert.equal(settings.firstContact.Portugal.porCategoria.restaurante.length, 5);
-  assert.equal(settings.firstContact['Estados Unidos'].porCategoria.barbearia.length, 5);
+  assert.equal(settings.firstContact.Portugal.porCategoria.restaurante.length, 4);
+  assert.equal(settings.firstContact['Estados Unidos'].porCategoria.barbearia.length, 4);
   assert.equal(settings.automaticReplies.categorias['bot-atendimento'].porIdioma['es-ES'].length, 5);
 });
 

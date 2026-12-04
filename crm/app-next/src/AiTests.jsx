@@ -3,7 +3,7 @@ import {Button} from './forms.jsx';
 import {Stats} from './ProcessPanel.jsx';
 import {TokenUsage} from './TokenUsage.jsx';
 import {dateLabel} from './model.js';
-const labels={idle:'Teste encerrado',starting:'Iniciando teste',waiting:'Aguardando mensagem',debouncing:'Reunindo mensagens recebidas',thinking:'Preparando resposta',sending:'Enviando resposta',stopping:'Encerrando teste',manual:'Atendimento manual',error:'Teste indisponível',ignored_bot:'Mensagem identificada como automática · aguardando nova mensagem',handoff:'O chatbot passou a conversa para você (como no atendimento real)'};
+const labels={idle:'Teste encerrado',stopped:'Teste parado',starting:'Iniciando teste',waiting:'Aguardando mensagem',debouncing:'Reunindo mensagens recebidas',thinking:'Preparando resposta',sending:'Enviando resposta',stopping:'Encerrando teste',manual:'Atendimento manual',error:'Teste indisponível',ignored_bot:'Mensagem identificada como automática · aguardando nova mensagem',handoff:'O chatbot passou a conversa para você (como no atendimento real)'};
 const botSteps={menu:'Menu inicial',demo:'Mostrou o demo',need:'Perguntou a necessidade',need_other:'Esperando a necessidade por escrito',when:'Perguntou o prazo',handoff:'Passou para você',closed:'Lead disse agora não',ai:'IA conduzindo a conversa'};
 const stages={discovery:'Entendendo a necessidade',scope_confirmation:'Confirmando o projeto',quotation:'Valor apresentado',proposal:'Proposta apresentada',negotiation:'Em negociação',accepted:'Aceite registrado',closed:'Conversa encerrada'};
 export function AiTests({data,run,busy,refresh}){

@@ -1585,8 +1585,12 @@ function adquirirTravaDeExecucao() {
       const pidExistente = Number(dadosLock?.pid);
       const inicioExistente = dadosLock?.iniciadoEm || conteudo;
       const idadeMs = Date.now() - new Date(inicioExistente).getTime();
-      const travaAtiva = processoEstaAtivo(pidExistente)
-        || (!pidExistente && !Number.isNaN(idadeMs) && idadeMs < LOCK_EXPIRA_MS);
+      // Trava criada antes do computador ligar é de uma execução antiga: depois de reiniciar, o Windows
+      // reaproveita números de processo (ex.: o 14444 virou o serviço da Steam), então o PID sozinho engana.
+      const ligadoDesde = Date.now() - require('os').uptime() * 1000;
+      const anteriorAoBoot = !Number.isNaN(idadeMs) && new Date(inicioExistente).getTime() < ligadoDesde - 60000;
+      const travaAtiva = !anteriorAoBoot && (processoEstaAtivo(pidExistente)
+        || (!pidExistente && !Number.isNaN(idadeMs) && idadeMs < LOCK_EXPIRA_MS));
 
       if (travaAtiva) {
         console.log('❌ Já existe uma execução deste script em andamento.');

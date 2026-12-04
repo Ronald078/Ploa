@@ -17,7 +17,8 @@ const TOPICS = {
     view: 'ai',
     what: 'Quando um lead responde à sua primeira mensagem, o Ploa conduz a conversa por um roteiro com opções para tocar (enquetes do WhatsApp): ver uma prévia do site, saber valores, melhorar o site atual ou conversar. Depois do roteiro, a IA continua a conversa normalmente.',
     steps: [
-      'Em IA → Configurações, no bloco "WhatsApp · atendimento contínuo", ligue "Atender em roteiro (chatbot) antes da IA livre".',
+      'Primeiro, abra o bloco "Textos do chatbot" e escreva todas as mensagens e opções do seu jeito (o Ploa não vem com textos prontos).',
+      'Depois, em IA → Configurações, no bloco "WhatsApp · atendimento contínuo", ligue "Atender em roteiro (chatbot) antes da IA livre".',
       'O modo de atendimento da IA precisa estar em automático e a chave da IA conectada.',
       'Para mudar as frases do roteiro, abra o bloco "Textos do chatbot". As opções continuam com o mesmo papel, só o texto muda.',
       'Se o WhatsApp do lead não mostrar enquetes, o Ploa manda as opções numeradas e entende quando a pessoa responde com o número.',
@@ -48,7 +49,7 @@ const TOPICS = {
     view: 'ai',
     what: 'Quando um lead conversou e parou de responder, o Ploa manda até 3 mensagens de retomada em dias diferentes. Você pode oferecer um desconto no site e, no último resgate, a primeira mensalidade grátis.',
     steps: [
-      'Em IA → Configurações, abra "Resgate de leads que sumiram" e ligue o resgate.',
+      'Em IA → Configurações, abra "Resgate de leads que sumiram", escreva as mensagens de cada situação e ligue o resgate.',
       'Escolha depois de quantos dias sem resposta sai o 1º e o 2º resgate, e o máximo por dia.',
       'Opcional: coloque o desconto (%) e marque a mensalidade grátis no último resgate. O valor aparece riscado com o valor novo ao lado.',
       'Escolha se os leads que você assumiu também recebem resgate.',

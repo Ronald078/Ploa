@@ -39,7 +39,7 @@ function App() {
   const refresh=()=>Promise.all([refreshData(),account.refresh()]);
   const page=useRef(null);usePageMotion(page,route.view,Boolean(data));
   const syncLabel = error ? 'Atualização indisponível' : busy ? 'Atualizando…' : data ? data.dashboard?.resumo?.atualizado_em ? 'Atualizado às ' + dateLabel(data.dashboard.resumo.atualizado_em, true).split(' ').at(-1) : 'Dados atualizados' : 'Aguardando dados';
-  return <OperatorContext.Provider value={account.data?.account?.name||(account.ready?'Ronald':'Atendimento')}><Shell view={route.view} busy={busy} syncLabel={syncLabel} refresh={refresh} account={account.data}>
+  return <OperatorContext.Provider value={account.data?.account?.name||(account.ready&&!(account.data?.account&&!account.data.account.legacy)?'Ronald':'Atendimento')}><Shell view={route.view} busy={busy} syncLabel={syncLabel} refresh={refresh} account={account.data}>
     {account.error?<div className="next-error" role="alert">{account.error}<button className="button" onClick={account.refresh}>Tentar novamente</button></div>:null}
     {account.data?.setup?.required?<AccountSetup context={account.data} refresh={refresh}/>:null}
     {error ? <div className="next-error" role="alert"><strong>{error}</strong><p>{data ? 'Mostrando a última leitura disponível.' : 'Confira se o Ploa está aberto e tente atualizar novamente.'}</p></div> : null}

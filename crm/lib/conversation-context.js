@@ -97,7 +97,8 @@ function buildContext(lead,record,events,settings){
     // Owner-derived examples are never a shared training set for another account.
     context.voiceExample=null;context.funnel.examples=[];
     const guide=context.responseGuide;
-    context.responseGuide={id:guide.id,strategy:String(guide.strategy||'').replace(/\bRonald\b/g,'a pessoa responsável'),requiresReview:guide.requiresReview,...(guide.stopIntent?{stopIntent:guide.stopIntent}:{})};
+    // A estratégia de vendas do dono não vai para outra empresa; só a orientação de parar (recusa/opt-out), que é segurança.
+    context.responseGuide={id:guide.id,strategy:guide.stopIntent?String(guide.strategy||'').replace(/\bRonald\b/g,'a pessoa responsável'):'',requiresReview:guide.requiresReview,...(guide.stopIntent?{stopIntent:guide.stopIntent}:{})};
     context.history=context.history.map(turn=>({...turn,role:turn.role==='contato'?'contato':'atendimento'}));
   }
   Object.defineProperty(context,'evidenceSources',{enumerable:false,value:[...context.history.filter(e=>e.role==='contato').map(e=>e.text),...Object.values(context.memory).map(e=>e.evidence).filter(Boolean)]});

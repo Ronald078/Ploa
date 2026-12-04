@@ -37,6 +37,14 @@ const automatic = (text) => AUTOMATIC.some((re) => re.test(norm(text)));
 // "Já tenho site, quero melhorar" é pedido de melhoria (opção do menu): aí o atendimento continua.
 const WANTS_CHANGE = /\b(quero|queria|gostaria de|preciso|precisamos|queremos) (\w+ ){0,2}(melhorar|mudar|refazer|atualizar|modernizar|trocar|um novo|uma nova)\b/;
 const handoff = (text) => HANDOFF.some((re) => re.test(norm(text))) && !WANTS_CHANGE.test(norm(text));
+// Dúvida, confusão ou número errado: "não sei...", "não conheço", "quem é?", "número errado", "não é aqui". Não é interesse; você conduz.
+const UNSURE = [
+  /^(ola |oi |bom dia |boa tarde |boa noite |hmm+ |hum+ )?(eu )?nao sei\b/, /\bnao (conheco|conhecemos|sei o que e|sei do que|sei quem|entendi|percebi|faco ideia)\b/,
+  /\b(numero|contato) (errado|enganado)\b/, /\bengano\b/, /\bnao e (aqui|daqui|este numero|esse numero|o (restaurante|salao|estabelecimento|negocio))\b/, /\bnao (trabalho|sou|somos) (mais )?(ai|aqui|desse|dessa|do|da)\b/,
+  /^(quem (e|fala|e voce|sao voces)|quem esta falando|de onde (e|fala|voce e)|como (conseguiu|arranjou|tem) (o )?meu numero)\b/, /\bwrong number\b/, /\bwho is this\b/, /\bno se (que|quien)\b/, /\bnumero equivocado\b/,
+];
+const unsure = (text) => UNSURE.some((re) => re.test(norm(text)));
+const wrongContact = (text) => [/\b(numero|contato) (errado|enganado)\b/, /\bengano\b/, /\bnao conheco\b/, /\bwrong number\b/, /\bnumero equivocado\b/, /\bnao e (aqui|daqui|este numero|esse numero)\b/].some((re) => re.test(norm(text)));
 
 function guardInbound({ text, at, history = [], now = Date.now(), maxAgeMs = 15 * 60000, isVote = false }) {
   const body = String(text || '').trim();
@@ -48,7 +56,11 @@ function guardInbound({ text, at, history = [], now = Date.now(), maxAgeMs = 15 
   if (inbound.some(automatic)) return { skip: true, human: true, kind: 'automatic', reason: 'Quem respondeu foi um atendimento automático da empresa. Responda você, se quiser.' };
   // Votos da enquete ("Já tenho site, quero melhorar") são escolha do cliente dentro do roteiro, não passam aqui.
   if (!isVote && handoff(body)) return { skip: true, human: true, kind: 'handoff', reason: 'O cliente disse que já tem site ou já tem quem cuide. Não respondi: a conversa fica com você.' };
+  // Na primeira resposta, qualquer dúvida/confusão vai para você. Depois, só número errado/engano
+  // ("não sei" no meio da conversa costuma ser resposta a uma pergunta, como o orçamento).
+  const firstReply = !history.some((item) => item.direction === 'in' && String(item.text || '').trim());
+  if (!isVote && (firstReply ? unsure(body) : wrongContact(body))) return { skip: true, human: true, kind: 'unsure', reason: 'O contato está em dúvida, não entendeu a mensagem ou pode ser número errado. Não respondi: a conversa fica com você.' };
   return { skip: false };
 }
 
-module.exports = { guardInbound, refused, automatic, handoff };
+module.exports = { guardInbound, refused, automatic, handoff, unsure };
